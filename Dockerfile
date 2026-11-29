@@ -4,6 +4,7 @@ WORKDIR /service
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY app app
+COPY receiver receiver
 COPY sql sql
 COPY scripts scripts
 COPY tests tests

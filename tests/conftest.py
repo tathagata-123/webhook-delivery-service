@@ -43,7 +43,9 @@ def database_url():
 @pytest.fixture
 def settings(database_url):
     base = load_settings()
-    return replace(base, database_url=database_url, pool_size=4,
+    # Keep Phase 1 assertions independent of fresh-install starting quotas.
+    tenants = tuple({**t, 'token_burst': 10, 'token_rate': 2, 'backlog_cap': 100} for t in base.tenants)
+    return replace(base, tenants=tenants, database_url=database_url, pool_size=4,
                    pool_timeout=0.15, lock_timeout_ms=200)
 
 

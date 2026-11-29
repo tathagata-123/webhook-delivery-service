@@ -22,13 +22,14 @@ def drain(dispatcher, gate):
 
 
 @pytest.mark.parametrize('workers,tenant_cap,endpoint_cap', [(3, 2, 1), (4, 1, 2), (4, 3, 1)])
-def test_slow_calls_bound_submissions_and_caps(service, workers, tenant_cap, endpoint_cap):
+@pytest.mark.parametrize('policy', ['fifo', 'fair'])
+def test_slow_calls_bound_submissions_and_caps(service, policy, workers, tenant_cap, endpoint_cap):
     for tenant in ('alpha', 'beta'):
         for alias in ('primary', 'backup', 'audit'):
             register(service, alias, tenant)
         for n in range(3):
             assert send(service, key=str(n), tenant=tenant).status_code == 202
-    settings = replace(service.settings, workers=workers, tenant_concurrency=tenant_cap,
+    settings = replace(service.settings, scheduling_policy=policy, workers=workers, tenant_concurrency=tenant_cap,
                        endpoint_concurrency=endpoint_cap)
     gate = Event()
     def slow(claim):
@@ -55,9 +56,10 @@ def test_slow_calls_bound_submissions_and_caps(service, workers, tenant_cap, end
             drain(dispatcher, gate)
 
 
-def test_expired_running_future_charged_and_active_id_excluded(service):
+@pytest.mark.parametrize('policy', ['fifo', 'fair'])
+def test_expired_running_future_charged_and_active_id_excluded(service, policy):
     id = accept(service)
-    settings = replace(service.settings, workers=3, tenant_concurrency=2, endpoint_concurrency=1)
+    settings = replace(service.settings, scheduling_policy=policy, workers=3, tenant_concurrency=2, endpoint_concurrency=1)
     gate = Event()
     def slow(claim):
         assert gate.wait(5)
@@ -90,9 +92,10 @@ def test_expired_running_future_charged_and_active_id_excluded(service):
             drain(dispatcher, gate)
 
 
-def test_active_id_excluded_even_when_caps_have_room(service):
+@pytest.mark.parametrize('policy', ['fifo', 'fair'])
+def test_active_id_excluded_even_when_caps_have_room(service, policy):
     id = accept(service)
-    settings = replace(service.settings, workers=3, tenant_concurrency=3, endpoint_concurrency=3)
+    settings = replace(service.settings, scheduling_policy=policy, workers=3, tenant_concurrency=3, endpoint_concurrency=3)
     gate = Event()
     def slow(claim):
         assert gate.wait(5)

@@ -1,153 +1,182 @@
-# Webhook delivery service — Phase 2
+# Webhook delivery service — Phase 3
 
-A multi-tenant FastAPI receipt API and synchronous webhook dispatcher backed by PostgreSQL. Events freeze their destination set; a separately started scheduler claims, signs, sends, settles and recovers deliveries. Phase 1 receipts and tenant boundaries are preserved. Manual replay and the full independent receiver simulator are not implemented.
+Synchronous FastAPI/PostgreSQL sender with FIFO or fair tenant scheduling, bounded HTTP workers, finite retries, operator replay and an independently running transactional receiver. Stable receipts, destination identities, exact signed bytes and all Phase 1/2 behavior are preserved. There is one dispatcher, no broker, ORM, dashboard or additional infrastructure.
 
-## Run locally
+## Build, initialize and start
 
-Requirements: Docker with Compose v2, and Python 3 to generate the local fixture. The application image pins Python **3.12.12**; PostgreSQL is **17.7**. All Python dependencies, including transitive dependencies, are pinned in `requirements.txt`.
+Requires Docker Compose v2 and Python 3. Images remain Python 3.12.12 / PostgreSQL 17.7 with pinned dependencies. Run from this repository:
 
 ```sh
-python3 scripts/local_fixture.py
-docker compose --env-file .local/compose.env build api
-docker compose --env-file .local/compose.env up -d --wait db
-docker compose --env-file .local/compose.env run --rm bootstrap
-docker compose --env-file .local/compose.env up -d --wait api
-docker compose --env-file .local/compose.env run --rm tests
-docker compose --env-file .local/compose.env run --rm demo
-
-# Phase 2: fixture and a fresh-event lifecycle demonstration
-docker compose --env-file .local/compose.env up -d --wait receiver
-docker compose --env-file .local/compose.env stop dispatcher
-docker compose --env-file .local/compose.env run --rm delivery-demo
-docker compose --env-file .local/compose.env up -d dispatcher
-docker compose --env-file .local/compose.env logs --tail=20 dispatcher receiver
+python3 -m scripts.local_fixture
+python3 -m scripts.phase3_fixture
+# Define once in this shell; both environment files are required.
+dc() { docker compose --env-file .local/compose.env --env-file .local/phase3.env "$@"; }
+dc build api
+dc up -d --wait db
+# ONLY for a fresh, empty sender database; OMIT on an existing Phase 1/2 installation:
+dc run --rm bootstrap
+# Both fresh and existing installations; safe to repeat:
+dc run --rm receiver-init
+dc up -d --wait api receiver dispatcher
+dc run --rm tests
+dc ps
 ```
 
-Bootstrap only works on an empty database; repeating it exits with a clear message and leaves the database unchanged. On an existing Phase 1 installation, omit bootstrap. No SQL migration or fixture regeneration is needed. Existing deadlines and bindings are retained; newly accepted events use a 600-second start horizon (Phase 1 used 86,400 seconds). The historical `webhook-phase1` project/image names intentionally remain unchanged so Compose reuses the initialized volumes. Compose owns named project volumes and never resets them. To stop while preserving data:
+`bootstrap` refuses an initialized database. `receiver-init` adds the separate receiver database and restricted runtime/reader roles; repeats preserve inbox, business state and passwords. The original `sender` administrator remains available for explicit local initialization, but API/dispatcher now connect as `sender_runtime`. They cannot connect to receiver. Receiver roles cannot access sender tables, and `receiver_reader` cannot write. API mounts only config; dispatcher additionally mounts the signing-secret subset; receiver mounts only its own route/secret/control config. No administrator, receiver or operator plaintext credentials are mounted into sender processes.
+
+The project/image name `webhook-phase1`, named volumes, existing endpoint UUIDs, URLs, signing secrets, accepted payloads and receipts remain unchanged. `.local/phase3.env`, `signing.json` and `receiver.json` are additive private files. Existing quotas are retained; fresh fixtures use the defaults below. Demo tenant/operator/signing credentials from Phase 1 remain public-by-design local material. Keep `LOCAL_DEMO=1` local; nonlocal sender bindings require HTTPS. Stop without deleting data using `dc --profile tools down`.
+
+Tests use the separate `test-db` server and randomly named disposable sender and receiver databases. Only those fixtures are cleared/dropped. Tests also create and remove uniquely named restricted roles; installed databases are never reset.
+
+## API and admission
+
+Open http://localhost:8000/docs. Tenant bearer tokens are in the local fixture's `secrets.json`. Tenant identity comes from authentication, never request fields. Foreign and unknown delivery/event UUIDs return the same 404.
+
+| Route | Behavior |
+| --- | --- |
+| `POST /v1/endpoints` | Alias-only activation of a provisioned immutable endpoint; 201 new / 200 duplicate |
+| `POST /v1/events` | Bounded raw JSON object, `Idempotency-Key`; stable committed 202 receipt |
+| `GET /v1/events/{id}` | Frozen destination membership and current state |
+| `GET /v1/deliveries/{id}` | Current run/state, prior attempts and replay receipts |
+| `POST /v1/deliveries/{id}/replay` | Tenant bearer **plus** `X-Operator-Token`; body `{"expected_run":1,"reason":"investigate lost reply"}` |
+| `GET /healthz`, `GET /readyz` | Process liveness / schema readiness |
+
+Replay reasons are 1–256 characters, nonblank and without NUL. Successful commands return 202 with their stored audit receipt (`delivery_id`, `from_run`, `to_run`, operator identity, reason, replay time). Repeating an authorized command returns that original receipt even after the new run is terminal or quotas are exhausted. Replays require an owned dead delivery, matching run and age within seven days from first creation. Each new replay costs one token and one backlog slot. It keeps the delivery/endpoint/payload identity and lifetime generation, resets per-run claim count and grants a new start horizon.
+
+| Status | Cause-specific `detail.reason` |
+| --- | --- |
+| 401 / 403 | `invalid_credentials` / `operator_required` |
+| 409 / 410 | `idempotency_conflict`, `replay_conflict` / `replay_too_old` |
+| 429 | `tenant_rate`, `tenant_backlog`, `endpoint_cap` |
+| 503 | `global_backlog`, `server_saturated`, `pool_busy`, `guard_busy`, `database_timeout`, `database_unavailable` |
+| 422 / 413 / 415 | Invalid input or alias / body too large / content type |
+
+New publishes cost one token regardless of fan-out. Delayed ready retries and leased deliveries remain outstanding. Duplicate accepted keys resolve before capacity/rate checks; changed bytes give 409. Guard-serialized checks prevent concurrent intake/replay from taking the same final slot. Quota errors include a Retry-After hint, not a reservation.
+
+Bodies are bounded at 65,536 bytes with a five-second read timeout, including chunked/understated Content-Length input. JSON whitespace/order remain significant. Keys are 1–128 printable non-space ASCII characters. History uses independent `after_generation` / `after_run` cursors and `limit=20` (1–100). Dedupe records are retained for this entire lab; see DESIGN for the required relationship to replay and in-flight lifetime before any future cleanup.
+
+## Configuration and scheduling
+
+| Scope / setting | Starting default | Supported range / configuration |
+| --- | --- | --- |
+| Dispatcher W / tenant slots / endpoint slots | 8 / 4 / 2 | Each 1–128; `WORKERS`, `TENANT_CONCURRENCY`, `ENDPOINT_CONCURRENCY` |
+| Scheduling policy | `fifo` | `SCHEDULING_POLICY=fifo` or `fair` |
+| Sender global outstanding backlog | 2,000 | 1–1,000,000; `GLOBAL_CAP` on API |
+| Tenant backlog / endpoint cap | 500 / 8 | 1–1,000,000 / 1–8; tenant config seeded into DB |
+| Tenant token refill / burst | 10 operations/s / 20 | 0.001–100,000 / 1–100,000; tenant config seeded into DB |
+| Lease / claims per run | 30 seconds / 5 | `(0,3600]` / 1–100; `LEASE_SECONDS`, `MAX_CLAIMS` |
+| New/replayed run start horizon | 600 seconds | 1–604,800; `DELIVERY_LIFETIME` on API |
+| Replay age since first creation | 604,800 seconds | 1–604,800; `REPLAY_MAX_AGE` on API |
+| Retry full-jitter base / cap | 1 / 60 seconds | `0 <= base <= cap <= 3600`; `RETRY_BASE`, `RETRY_CAP` |
+| Idle poll / sweep size | 0.1 seconds / 100 | `(0,10]` / 1–1,000; `POLL_INTERVAL`, `SWEEP_LIMIT` |
+| Tenant roster | Two local tenants | 1–128 tenants, at most 1,024 trusted bindings |
+| API concurrency / DB pool | 16 / 4 | Settings record; maximum 256 / 128 |
+| HTTP connect/read/write/pool timeouts | 2 / 5 / 5 / 1 seconds | Explicit in `worker.make_client` |
+
+Tenant quotas are authoritative persisted rows. Editing config changes fresh provisioning only; it does not silently rewrite existing tenant quotas. Intentional quota changes use a maintenance transaction that locks `admission_guard` first, then updates the chosen tenant's rate/burst/backlog, clamping balance to the new burst. The tests explicitly use burst 10/rate 2/backlog 100 and override caps per scenario. The live demo explicitly overrides W/tenant/endpoint to 2/1/1 and claim budget to 1; it prints retained provisioned quotas rather than changing installed data.
+
+Example: `SCHEDULING_POLICY=fair WORKERS=8 TENANT_CONCURRENCY=4 ENDPOINT_CONCURRENCY=2 dc up -d dispatcher`. Policy changes apply after process restart. Existing absolute delivery deadlines and registered bindings are never rewritten.
+
+FIFO selects the globally oldest eligible `(available_at,id)`. Fair mode scans the sorted provisioned tenant UUID roster strictly after the last successful tenant, wrapping once; it grants one oldest eligible delivery per turn and repeats while slots remain. Both policies filter saturated tenants/endpoints and every locally active ID **before** ordering/selection, so an old capped endpoint cannot hide another endpoint. Failed searches do not advance the cursor. Restart resets it before the lowest UUID. Fairness means opportunity to start while eligible; blocked I/O cannot be preempted.
+
+A session advisory lock permits one dispatcher per sender database. One bounded future map counts expired-but-running calls until completion. Startup drains inherited leases through recovery before claiming. A DB connection failure stops claims and requires restart; no reconnect or second scheduler is introduced. HTTP phase timeouts are not total wall-clock deadlines. Sender caps constrain local futures; remote handlers can continue after timeout, dispatcher exit or restart.
+
+## Receiver controls and observations reserved for Phase 4
+
+The receiver uses the existing `http://receiver:9000/<tenant>/<alias>` routes and exact v1 signing protocol. It checks signed identities, a ±300-second timestamp tolerance and raw bytes. Verified arrivals commit independently. Inbox insertion and the endpoint counter increment share one transaction; only a fresh `(endpoint_id,delivery_id)` increments the counter. A 204 follows commit. Invalid signatures never write business state. The old `scripts/http_fixture.py` remains only for the unchanged Phase 2 socket unit test.
+
+Controls are **off by default**, unavailable at the API host, and require both local opt-ins plus `X-Control-Token` from the separate receiver control credential. With `RECEIVER_FAULTS=1`, POST `/_local/faults/{endpoint_id}` on the receiver:
+
+| JSON control | Effect |
+| --- | --- |
+| `{"slow_headers":0.4}` | Delay every successful response after commit; 0–30 seconds |
+| `{"statuses":[429,503,400]}` | Consume at most 32 scripted pre-accept errors; allowed 400/401/403/404/410/422/429/503; then accept normally |
+| `{"commit_delay":6}` | Commit, then delay the next non-scripted reply once; 0–30 seconds |
+| `{"rollback_once":true}` | Fail after the next fresh inbox insert and before the counter; both roll back; reply 503 |
+| `{"gate_once":true}` | After commit, set observable `gate_entered`, then wait for external release, at most 30 seconds |
+| `{"release":true}` | Release that gate without replacing other controls |
+| `{}` | Clear endpoint controls; omitted fields reset to defaults |
+
+Controls can be combined. Scripts run before any business transaction. The post-commit gate and delay run without an open transaction/connection; an external runner can read the gate, kill the sender, then release the receiver. Invalid requests do not consume controls. No full crash matrix or Phase 4 benchmark has been run.
 
 ```sh
-docker compose --env-file .local/compose.env --profile tools down
+dc run --rm --no-deps api python -m app.metrics
+dc run --rm --no-deps phase3-demo python -m receiver.observe
+dc run --rm --no-deps phase3-demo python -m receiver.observe --delivery e864413e-f0da-4bd4-8c89-4dd81cb36bc8
+dc logs --tail=100 api dispatcher receiver
 ```
 
-Tests start a separate PostgreSQL server (`test-db`, separate volume). Each pytest run creates a random `webhook_test_<uuid>` database, initializes it, and drops **only that database** on exit. Test cases clear tables only inside that disposable database. A failed/interrupted run can leave its random database behind; no broad cleanup is performed. No PostgreSQL port is exposed on the host.
+Sender events: acceptance, duplicate submission, rejection by bounded reason, claim, settlement/resulting state, expiry, stale settlement, replay/duplicate replay and actual future count/peak. DB summaries expose state counts, oldest due age and mean first-claim/current-terminal latency. Durable creation/claim/finish/replay timestamps support per-run calculations. Receiver evidence comes from `arrivals`, `inbox`, `business`, `faults` and arrival/commit/rollback logs through the independent SELECT-only reader. Sender records alone do not prove arrival. Logs rotate at 10 MiB × 3 per service; no unbounded metrics or task buffer is used.
 
-## Demonstrate the REST API
+## Demonstrations and executed results
 
-Open **http://localhost:8000/docs** for Swagger UI; `/openapi.json` is also available. Use **Authorize** with `alpha_token` or `beta_token` from the local `.local/secrets.json` file. Enter the token without a `Bearer ` prefix in Swagger. Avoid displaying credentials in recordings or logs.
-
-1. `POST /v1/endpoints` with `{"alias":"primary"}`, then `{"alias":"backup"}`.
-2. `POST /v1/events` with `Idempotency-Key: your-unique-key` and an object body.
-3. Submit the same key and **exact same bytes** again. Both responses are 202 with identical receipts.
-4. Query the event ID, then one delivery ID.
-
-The scripted demo performs these steps, checks the persisted raw bytes and two delivery rows, and prints no credentials. It uses the reserved key `phase1-demo` and is repeatable. Run it before activating the third `audit` alias for alpha so its new event has exactly two destinations.
-
-| Route | Meaning |
-| --- | --- |
-| `POST /v1/endpoints` | Activate a trusted alias; 201 new, 200 repeat; at most 8 per tenant |
-| `POST /v1/events` | Accept an event atomically; stable 202 receipt; 409 if the key's bytes differ |
-| `GET /v1/events/{id}` | Frozen destination membership with current delivery states |
-| `GET /v1/deliveries/{id}` | Run, deadline, last result, attempts and replay audit |
-| `GET /healthz` | Public process liveness |
-| `GET /readyz` | Public database/schema readiness |
-
-Every `/v1` route requires tenant bearer credentials. Tenant identity comes only from credentials. Foreign and unknown UUIDs return the same 404. Delivery history uses `limit=20` (1–100), `after_generation=0` and `after_run=0`; follow `next_generation` and `next_from_run` separately. Attempts now contain durable claim and settlement history. Replay history remains empty except in test fixtures.
-
-Event bodies must be UTF-8 JSON objects, at most 65,536 raw bytes; the same streaming bound applies to endpoint registration. Missing or understated Content-Length cannot bypass the bound. A declared length above the cap is rejected immediately. Body reading has a five-second timeout. Keys are 1–128 printable non-space ASCII characters. JSON whitespace and member order matter for duplicates. Receipt fields are event ID, acceptance time, and ordered delivery ID/endpoint ID/alias records; they contain no mutable state.
-
-## Admission and transient errors
-
-Each tenant starts with burst 10, refill rate 2 tokens/second, backlog cap 100 and endpoint cap 8. Global backlog cap is 1,000. A new event costs **one token** regardless of destination count. Ready (including delayed) and leased deliveries consume capacity. Repeated accepted keys bypass quotas and destination selection.
-
-Errors use `{"detail":{"reason":"..."}}`. Admission errors include `Retry-After` in whole seconds; it is a retry hint, not a reservation. Use the same key and bytes when retrying an uncertain publish.
-
-| HTTP | Reason | Report as |
-| --- | --- | --- |
-| 429 | `tenant_rate`, `tenant_backlog`, `endpoint_cap` | Tenant quota rejection |
-| 503 | `global_backlog` | Global durable backlog limit |
-| 503 | `server_saturated` | API concurrency saturation |
-| 503 | `pool_busy`, `guard_busy`, `database_timeout`, `database_unavailable` | Transient infrastructure contention/failure |
-| 422 | `no_endpoints`, `unknown_alias`, invalid input | Configuration/validation rejection |
-
-There are at most 16 in-flight application requests and 4 database connections per API process. Checkout waits at most 0.5 seconds, database lock waits 500 ms, statements 3 seconds, and idle transactions 5 seconds. Capacity hints are one second; token hints use the calculated refill deficit. Defaults live in `app/settings.py`; the tenant roster and quotas are seeded from trusted config. Run exactly one API process.
-
-## Local credentials and trusted destinations
-
-`local_fixture.py` deterministically generates **public demo credentials**, never production secrets, in `.local/` with private file permissions. The directory is ignored by Git and excluded from the image. The fixture refuses to overwrite changed files. It provides two distinct tenant credentials, a separate operator credential reserved for later replay, a database password, and six signing secrets. Config contains credential hashes and secret references; actual values reside in `secrets.json`/`compose.env`. Operators cannot use their credentials as tenants.
-
-Each tenant has three trusted bindings: `primary`, `backup`, `audit`, with deterministic endpoint UUIDs and full URLs under `http://receiver:9000/<tenant>/<alias>`. Registration accepts **only** an alias. Bindings are immutable after activation, including across configuration changes. The opt-in `receiver` service is a small HTTP signature-checking fixture on the Compose network. It returns 204 after a 0.3-second delay so the leased state is observable. It has no deduplication or business-effect store and is not the later receiver simulator. Nonlocal configuration requires HTTPS. Demo configuration requires explicit `LOCAL_DEMO=1`; the API host port binds to loopback. Do not deploy this fixture. Supply private credentials/config and TLS for a real deployment. Delivery uses TLS verification for external HTTPS, with redirects and transport retries disabled.
-
-Study `DESIGN.md`, then `sql/sender.sql`, `settings.py`, `db.py`, `intake.py`, `policy.py`, `queue_store.py`, `signing.py`, `worker.py`, `dispatcher.py`, `api.py`, demo scripts and tests. SQL and runtime transaction boundaries are explicit. No ORM, job broker, worker framework or frontend is used.
-
-## Dispatcher operation
-
-Run one dispatcher per database. A second instance exits with an explicit advisory-lock refusal. The dedicated connection is never pooled or reconnected. On connection loss the process stops claims, observes outstanding futures and exits; restart it to reacquire the lock. Startup waits for **all** inherited leases to clear through the bounded recovery sweep before claiming any work. The standard executor has at most W submitted futures, including expired calls still running.
-
-| Setting | Default | Configuration |
-| --- | --- | --- |
-| HTTP workers W | 4 | `WORKERS` environment variable |
-| Per-tenant running calls | 2 | `TENANT_CONCURRENCY` |
-| Per-endpoint running calls | 1 | `ENDPOINT_CONCURRENCY` |
-| Lease | 30 seconds | `Settings.lease_seconds` |
-| Claims per run | 5 | `Settings.max_claims` |
-| Start horizon for new events | 600 seconds | `Settings.delivery_lifetime` |
-| Full-jitter base / cap | 1 / 60 seconds | `Settings.retry_base` / `retry_cap` |
-| Idle poll / sweep bound | 0.1 seconds / 100 rows | `Settings.poll_interval` / `sweep_limit` |
-| HTTP connect/read/write/pool | 2 / 5 / 5 / 1 seconds | Explicit in `worker.make_client` |
-
-For example, `WORKERS=8 TENANT_CONCURRENCY=3 ENDPOINT_CONCURRENCY=2 docker compose --env-file .local/compose.env up -d dispatcher` configures the concurrency limits. Other policy defaults live in the immutable Settings record; tests shorten them with `dataclasses.replace`. A policy change applies on restart; existing absolute deadlines are never rewritten. Secret values are UTF-8 strings loaded from `SECRETS_PATH` (Compose mounts `/service/.local/secrets.json`), keyed by the endpoint's stored secret reference.
-
-FIFO means the oldest `(available_at,id)` **after** excluding saturated tenants/endpoints and locally active delivery IDs. It is not round-robin. Delayed retries remain ready with a future `available_at`; no worker sleeps for a retry. Terminal rows release admission capacity. This does not implement exactly-once receiver effects: even a dead delivery can have caused an effect if the reply was lost or arrived after its lease expired.
-
-HTTP phase timeouts are not a hard total request deadline. Slow progress can keep a call alive beyond its lease; it continues to occupy its local slot until the future actually completes. `SIGTERM`/`SIGINT` stop new claims and drain running workers. Compose allows 40 seconds before hard termination; leases reconcile unfinished claims on restart. A lost DB connection cannot cancel a receiver's work. See the lifecycle contract in DESIGN.md.
-
-The delivery demo must run with the standalone dispatcher stopped because it takes the same advisory lock. It publishes a unique new key, checks ready before starting its embedded **same dispatcher implementation**, observes leased while the fixture delays headers, verifies succeeded/204 and closed attempts through the tenant API, then resubmits the exact bytes to check the original receipt. It neither resets data nor edits deadlines. Start the standalone dispatcher again afterward.
-
-## Source map
-
-| File | Responsibility |
-| --- | --- |
-| `app/settings.py` | Trusted bindings, API settings and validated dispatcher defaults/concurrency environment |
-| `app/db.py` | Existing bounded API connection pool |
-| `app/intake.py` | Existing guard-serialized registration and atomic admission/receipt |
-| `app/api.py` | Existing authentication, bounded input and tenant status APIs |
-| `app/policy.py` | Bounded HTTP outcomes, Retry-After parsing, full jitter and run-budget decisions |
-| `app/queue_store.py` | Existing receipt/status reads plus immutable claims, fenced settlement and bounded recovery |
-| `app/signing.py` | Standard-library versioned HMAC over exact stored bytes |
-| `app/worker.py` | Shared sync HTTPX client and one headers-only HTTP attempt |
-| `app/dispatcher.py` | Dedicated advisory-lock session, FIFO/cap accounting, scheduling and shutdown |
-| `sql/sender.sql` | Unchanged Phase 1 schema, checks, tenant foreign keys and indexes |
-| `scripts/bootstrap.py`, `scripts/local_fixture.py` | Existing safe initialization and public local configuration |
-| `scripts/demo.py` | Existing idempotent Phase 1 receipt demonstration |
-| `scripts/http_fixture.py` | Isolated local signature verifier and 204 response |
-| `scripts/delivery_demo.py` | Fresh-event ready → leased → succeeded demonstration and audit checks |
-| `tests/conftest.py` | Existing per-run disposable PostgreSQL database, service and tenant fixtures |
-| `tests/test_api.py`, `test_intake.py`, `test_schema.py` | Unchanged Phase 1 acceptance checks |
-| `tests/test_policy.py`, `test_worker.py` | Retry/signature vectors, HTTP classifications and real socket smoke |
-| `tests/test_queue.py`, `test_dispatcher.py` | PostgreSQL races/fencing/recovery and scheduler/error/cap tests |
-| `compose.yaml`, `Dockerfile` | Preserved project/volumes/image pins; separate API, dispatcher and opt-in tools |
-
-Run subsets with the same isolated test service, for example:
+With existing work drained, run new events through the same dispatcher implementation under its advisory lock:
 
 ```sh
-docker compose --env-file .local/compose.env run --rm tests python -m pytest -q tests/test_api.py tests/test_intake.py tests/test_schema.py
-docker compose --env-file .local/compose.env run --rm tests python -m pytest -q tests/test_policy.py tests/test_worker.py tests/test_queue.py tests/test_dispatcher.py
+dc stop dispatcher
+RECEIVER_FAULTS=1 dc up -d --wait api receiver
+dc run --rm --no-deps phase3-demo
+# Preserved Phase 2 fresh-event demo and Phase 1 stable receipt demo:
+dc run --rm --no-deps delivery-demo
+dc run --rm --no-deps demo
+# Restore normal operation with controls off:
+dc up -d --wait api receiver dispatcher
 git diff --check
 ```
 
-## Executed verification
+Executed against the existing installation: Phase 2 baseline **119 passed in 5.44s**; final Phase 3 image **156 passed in 12.00s**, one existing Starlette/AnyIO deprecation warning. Scheduling/replay tests cover deterministic FIFO/fair traces, idle skipping/wrap, retries, endpoint bypass, both-policy physical caps through expiry, rate refill/rejection, final-slot replay/intake races, duplicate replay, authorization, foreign IDs and audit rollback. Receiver tests use actual HTTP sockets and a separate disposable DB for concurrent duplicates, rollback, signatures, bounded input, scripted errors, post-commit gate, lost-reply replay and role isolation.
 
-The Phase 1 baseline passed **46 tests in 2.49s** before implementation, and its existing receipt demo passed. The first expanded run had 114 passes and one test assertion failure (reading a backend PID after its connection closed); after correcting that assertion, 115 tests passed. Four added Retry-After/worker-failure/connection-loss cases brought the final run to **119 passed in 4.94s**. All runs used the disposable PostgreSQL test database. The one warning is the existing Starlette/AnyIO BlockingPortal deprecation.
+The two-tenant demo completed **six deliveries**, four alpha and two beta, with peak local futures **2**. Alpha delayed headers 0.4 seconds; both beta deliveries finished before alpha's first completion. Start trace was beta, alpha, beta, alpha, alpha, alpha (alpha was physically capped while beta progressed). Beta first-claim latency was 11.506 ms and 24.648 ms. The demo retained legacy tenant quotas rate 2/s, burst 10, backlog 100 and used global cap 2,000.
 
-The image built successfully, `git diff --check` passed, and the standalone second-dispatcher check exited 1 with `Another dispatcher holds the scheduler advisory lock`. The API, fixture and standalone dispatcher were restarted on the final image without replacing PostgreSQL or its volumes. The original Phase 1 receipt demo also passed after those deliveries had been sent.
+Fresh delivery **`e864413e-f0da-4bd4-8c89-4dd81cb36bc8`**, endpoint **`03077e01-cb56-545a-81ec-bc4e1cdda4cc`**, committed at the receiver, lost its reply to the five-second sender timeout and became dead in run/generation 1. Operator replay used the **same ID and bytes**, succeeded in run/generation 2, and returned the same replay receipt when repeated after success. Independent receiver evidence: **two verified arrivals, one inbox key**. Across the demo, **eight unique new deliveries produced exactly eight business increments**, including this replay. Concurrent duplicate testing independently produced two 204 replies, two arrivals and one increment; injected mid-transaction failure produced zero inbox/counter writes before retry committed once.
 
-The fresh-event HTTP demonstration accepted event `ed53c831-566a-4807-b5a6-afb50da08138`. Its backup delivery `7888f533-2327-495e-b1da-6ca28b62f722` and primary delivery `cc503613-b911-45d4-a94e-7358acf2135c` each visibly traversed ready → leased → succeeded, using one generation-1 claim. The fixture logged valid signatures and HTTP 204. Both closed attempts and succeeded rows remained present after application-service restart. Exact stored bytes and the repeated 202 receipt were unchanged.
+The original Phase 1 receipt `8d7937f4-d9f3-4be2-a438-514723b8e22c` remained unchanged. The Phase 2 fresh event `ddd06595-e7f4-4e8e-bac2-d8dbd89b7db7` also passed ready → leased → succeeded with both generation-1 signed HTTP deliveries. Repeated receiver initialization succeeded without losing inbox state. Runtime services were restored with fault controls disabled. No volumes were deleted, accepted receipts invalidated, sender database reset or existing credentials overwritten.
 
-These commands inspect the running services and exercise lock refusal (the last command is expected to exit 1 while the dispatcher is running):
+## Source map and size
 
-```sh
-docker compose --env-file .local/compose.env ps
-docker compose --env-file .local/compose.env run --rm --no-deps dispatcher
+```text
+app/       api.py, intake.py, queue_store.py, dispatcher.py, settings.py, metrics.py
+           db.py, policy.py, signing.py, worker.py, __init__.py
+receiver/  app.py, observe.py
+sql/       sender.sql, receiver.sql
+scripts/   bootstrap.py, local_fixture.py, phase3_fixture.py, init_receiver.py
+           demo.py, delivery_demo.py, phase3_demo.py, http_fixture.py
+tests/     conftest.py; test_api, test_intake, test_schema, test_policy, test_worker,
+           test_queue, test_dispatcher, test_phase3, test_receiver (.py)
+compose.yaml, Dockerfile, requirements.in, requirements.txt, pytest.ini
+README.md, DESIGN.md
 ```
 
-No pre-existing Phase 1 defect was reproduced. No SQL migration, dependency update, local credential change, volume deletion or database reset was needed. External HTTPS/network-partition/power-loss tests were not run; TLS configuration errors use a focused transport test, actual backend termination is tested in the disposable DB, and uncertain COMMIT acknowledgement is simulated after a real commit. See DESIGN.md for the timeout, duplicate-effect and receiver-simulator limits.
+| New/modified source | Responsibility |
+| --- | --- |
+| `app/settings.py` | Validated scoped defaults, bounded roster and policy/environment switch |
+| `app/dispatcher.py` | Recognizable round-robin loop, shared FIFO claims, physical accounting and future metrics |
+| `app/queue_store.py` | Optional indexed tenant filter on the existing claim; preserved ownership SQL; lifecycle events |
+| `app/intake.py` | Shared serialized admission; replay transaction/audit and accepted-duplicate events |
+| `app/api.py` | Dual tenant/operator replay authorization, bounded input, cause-specific rejection logs |
+| `app/metrics.py` | JSON operational events and read-only sender summaries |
+| `receiver/app.py` | Independent HMAC verification, explicit inbox/counter transaction and protected bounded faults |
+| `receiver/observe.py`, `sql/receiver.sql` | Independent SELECT-only observations; inbox, counter, arrivals and controls schema |
+| `scripts/phase3_fixture.py`, `scripts/init_receiver.py` | Additive scoped credentials, safe database/role initialization and repeat checks |
+| `scripts/local_fixture.py` | Fresh defaults while retaining existing fixture quotas and credentials |
+| `scripts/phase3_demo.py` | Bounded fresh two-tenant/lost-reply proof over HTTP |
+| `tests/conftest.py`, `tests/test_dispatcher.py` | Explicit legacy test quotas and both-policy cap/expiry coverage |
+| `tests/test_phase3.py`, `tests/test_receiver.py` | Scheduling/replay races, signatures, receiver effect and privilege tests |
+| `compose.yaml`, `Dockerfile` | Independent receiver, scoped mounts/roles, tools, bounded logs and packaging |
+| `README.md`, `DESIGN.md` | Commands, scopes, results, transaction invariants and retention/measurement contracts |
+
+Physical LOC includes blank/comment lines; docs, generated fixture files and caches excluded:
+
+| Component | Phase 2 | Phase 3 | Increase |
+| --- | ---: | ---: | ---: |
+| Sender application `app/*.py` | 849 | 1,044 | 195 |
+| Receiver Python | 0 | 230 | 230 |
+| SQL (sender unchanged 110 + receiver 31) | 110 | 141 | 31 |
+| Tests | 1,251 | 1,717 | 466 |
+| Supporting Python scripts | 273 | 505 | 232 |
+| Compose/Docker/dependencies/test/git configuration | 219 | 277 | 58 |
+| Total | 2,702 | 3,914 | 1,212 |
+
+Application Python including receiver is **1,274 lines**, up **425** from Phase 2; sender-only growth is 23.0%. Receiver faults account for much of its 195-line HTTP module; its 35-line observer is separate. The unchanged sender schema remains 110 lines.
+
+Study in this order: DESIGN → both SQL schemas → settings/db → intake/API replay → queue_store/dispatcher → signing/worker → receiver/app → metrics/observer → initialization/demo scripts → new tests. Transactions and loops are explicit. A future common HTTP-boundary module could remove the receiver's import of sender API helpers; no abstraction is currently needed for scheduling or inbox deduplication. No required Phase 3 check is outstanding. Full Phase 4 load/crash benchmarks, power-loss/partition testing, retention cleanup and external business effects are deliberately outside this phase.

@@ -7,6 +7,7 @@ from uuid import UUID
 from fastapi import HTTPException
 
 from app.policy import Outcome, decision
+from app.metrics import emit
 
 
 def receipt(conn, event):
@@ -79,10 +80,14 @@ class Claim:
     raw_payload: bytes = field(repr=False)
 
 
-def claim_one(conn, settings, blocked_tenants=(), blocked_endpoints=(), active_ids=()):
+def claim_one(conn, settings, blocked_tenants=(), blocked_endpoints=(), active_ids=(), tenant_id=None):
     """The dispatcher passes its lock-owning autocommit session; return only after commit."""
     with conn.transaction():
-        row = conn.execute('''
+        tenant_filter = '' if tenant_id is None else 'AND d.tenant_id = %s'
+        params = [settings.max_claims, list(blocked_tenants), list(blocked_endpoints), list(active_ids)]
+        if tenant_id is not None:
+            params.append(tenant_id)
+        row = conn.execute(f'''
             SELECT d.*, e.raw_payload, p.receiver_url, p.secret_ref
             FROM deliveries d JOIN events e ON e.id = d.event_id
                               JOIN endpoints p ON p.id = d.endpoint_id
@@ -91,8 +96,9 @@ def claim_one(conn, settings, blocked_tenants=(), blocked_endpoints=(), active_i
               AND NOT (d.tenant_id = ANY(%s::uuid[]))
               AND NOT (d.endpoint_id = ANY(%s::uuid[]))
               AND NOT (d.id = ANY(%s::uuid[]))
+              {tenant_filter}
             ORDER BY d.available_at, d.id LIMIT 1 FOR UPDATE OF d SKIP LOCKED
-        ''', (settings.max_claims, list(blocked_tenants), list(blocked_endpoints), list(active_ids))).fetchone()
+        ''', params).fetchone()
         if row is None:
             return None
         owned = conn.execute('''
@@ -114,6 +120,7 @@ def claim_one(conn, settings, blocked_tenants=(), blocked_endpoints=(), active_i
                       owned['run'], owned['claim_count'], owned['lease_until'],
                       row['receiver_url'], row['secret_ref'], row['raw_payload'])
     # If COMMIT raises (including an uncertain commit), no claim escapes to a worker.
+    emit('claim', tenant_id=claim.tenant_id, delivery_id=claim.id, generation=claim.generation, run=claim.run)
     return claim
 
 
@@ -140,6 +147,7 @@ def finish_locked(conn, row, outcome, settings, uniform, expired=False):
     ''', (outcome.status, outcome.category, row['id'], row['generation']))
     if closed.rowcount != 1:
         raise RuntimeError('Leased delivery has no open attempt')  # Roll back both writes.
+    row['state'] = state
     return True
 
 
@@ -147,8 +155,13 @@ def settle(conn, claim, outcome, settings, uniform=random.uniform):
     with conn.transaction():
         row = conn.execute('SELECT * FROM deliveries WHERE id = %s FOR UPDATE', (claim.id,)).fetchone()
         if row is None or row['state'] != 'leased' or row['generation'] != claim.generation:
-            return False
-        return finish_locked(conn, row, outcome, settings, uniform)
+            changed = False
+        else:
+            changed = finish_locked(conn, row, outcome, settings, uniform)
+    emit('settlement' if changed else 'stale_settlement', tenant_id=claim.tenant_id,
+         delivery_id=claim.id, generation=claim.generation, outcome=outcome.category,
+         state=row['state'] if row else None)
+    return changed
 
 
 def sweep(conn, settings, uniform=random.uniform):
@@ -161,6 +174,7 @@ def sweep(conn, settings, uniform=random.uniform):
     ''', (settings.max_claims, settings.sweep_limit)).fetchall()
     changed = 0
     for candidate in rows:
+        before = changed
         with conn.transaction():
             row = conn.execute('''
                 SELECT * FROM deliveries WHERE id = %s FOR UPDATE SKIP LOCKED
@@ -178,4 +192,7 @@ def sweep(conn, settings, uniform=random.uniform):
                       AND (deadline <= clock_timestamp() OR claim_count >= %s)
                 ''', (settings.max_claims, row['id'], settings.max_claims))
                 changed += result.rowcount
+        if changed != before:
+            emit('expiry', tenant_id=row['tenant_id'], delivery_id=row['id'], generation=row['generation'],
+                 state=row['state'] if row['lease_until'] else 'dead')
     return changed

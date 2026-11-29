@@ -33,13 +33,20 @@ def main():
         secrets[name + '_token'] = token
         config['tenants'].append({'id': tenant_id, 'name': name,
                                   'credential_hash': hashlib.sha256(token.encode()).hexdigest(),
-                                  'token_burst': 10, 'token_rate': 2, 'backlog_cap': 100, 'endpoint_cap': 8})
+                                  'token_burst': 20, 'token_rate': 10, 'backlog_cap': 500, 'endpoint_cap': 8})
         for alias in ('primary', 'backup', 'audit'):
             ref = name + '_' + alias + '_signing'
             secrets[ref] = fixed(ref)
             config['bindings'].append({'tenant_id': tenant_id, 'alias': alias,
                                       'id': str(uuid5(NAMESPACE_URL, 'webhook-local/' + name + '/' + alias)),
                                       'url': f'http://receiver:9000/{name}/{alias}', 'secret_ref': ref})
+    # Preserve provisioned Phase 1/2 quotas when repeating initialization.
+    if (root / 'config.json').exists():
+        previous = json.loads((root / 'config.json').read_text())
+        by_id = {t['id']: t for t in previous['tenants']}
+        for tenant in config['tenants']:
+            for name in ('token_burst', 'token_rate', 'backlog_cap', 'endpoint_cap'):
+                tenant[name] = by_id[tenant['id']][name]
     write_private(root / 'config.json', json.dumps(config, indent=2) + '\n')
     write_private(root / 'secrets.json', json.dumps(secrets, indent=2) + '\n')
     write_private(root / 'compose.env', 'POSTGRES_PASSWORD=' + secrets['database_password'] + '\n')

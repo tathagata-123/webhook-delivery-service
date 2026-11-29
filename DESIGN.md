@@ -1,4 +1,4 @@
-# Receipt and delivery lifecycle — Phases 1 and 2
+# Receipt, delivery and receiver lifecycle — Phases 1–3
 
 ## Intake transaction
 
@@ -14,9 +14,9 @@ The API authenticates from the fixed tenant roster, validates bounded raw input,
 6. Insert the immutable event, insert one delivery per frozen endpoint, and debit exactly one token. Read the immutable receipt within the same transaction.
 7. Commit, return the pooled connection, then return 202. Any exception rolls back everything, including token/refill state.
 
-READ COMMITTED matters: a guard waiter must acquire a new statement snapshot **after** the prior holder commits. Combining locking and admission checks into one SQL statement can use a stale snapshot. Guard serialization makes count-based admission correct without counters. Every future path increasing outstanding work, including manual replay, must use this same guard protocol. The global guard is intentionally a throughput bottleneck suitable for this project's first phase; benchmark before redesigning it.
+READ COMMITTED matters: a guard waiter must acquire a new statement snapshot **after** the prior holder commits. Combining locking and admission checks into one SQL statement can use a stale snapshot. Guard serialization makes count-based admission correct without counters. Manual replay uses the same guard protocol before locking its delivery row. The global guard is intentionally a throughput bottleneck suitable for this project's first phase; benchmark before redesigning it.
 
-Registration also uses one explicit transaction: guard, existing binding lookup, tenant endpoint count/cap, insert, commit. A repeated binding is checked before the cap. No endpoint mutation/deactivation exists. The immutable event and endpoint triggers also reject direct SQL updates/deletes. Ordinary clients have no DB access; the local bootstrap DB owner is not a production privilege model.
+Registration also uses one explicit transaction: guard, existing binding lookup, tenant endpoint count/cap, insert, commit. A repeated binding is checked before the cap. No endpoint mutation/deactivation exists. The immutable event and endpoint triggers also reject direct SQL updates/deletes. Ordinary clients have no DB access. Runtime processes now use separate restricted roles; only the explicitly invoked initializer receives the original local administrator credential.
 
 Status operations each use one explicit read transaction and tenant predicates before accessing history. Their membership is immutable; future mutable status/history is a live view at READ COMMITTED, not a cross-statement historical snapshot. Independent keyset pagination bounds both audit lists. Readiness uses a small read transaction. Bootstrap creates schema and tenants atomically in an empty database.
 
@@ -30,7 +30,7 @@ Status operations each use one explicit read transaction and tenant predicates b
 | `events` | Intake under guard; immutable raw bytes, hash, key and acceptance time |
 | `deliveries` | Intake inserts ready/run 1/generation 0/claim count 0; scheduler claims, settles and expires |
 | `attempts` | Scheduler inserts one open row per confirmed claim and closes only that generation |
-| `replays` | Reserved schema and read API only; no replay writer in Phase 2 |
+| `replays` | Operator replay writes immutable command receipts with the guarded transition |
 
 ```text
 new event -> ready -> leased -> succeeded
@@ -40,7 +40,7 @@ new event -> ready -> leased -> succeeded
               +-------------> dead (deadline / claim budget exhausted)
 ```
 
-Every claim increments lifetime `generation` and per-run `claim_count`. A committed claim is an attempt even if the process dies before HTTP begins. All Phase 2 deliveries stay in run 1. The existing schema preserves delivery identity and monotonic generations for a future replay implementation; Phase 2 does not mutate replay records or reopen dead rows.
+Every claim increments lifetime `generation` and per-run `claim_count`. A committed claim is an attempt even if the process dies before HTTP begins. Manual replay increments the run and resets only its claim count and deadline. Delivery ID, endpoint, payload, first creation time and lifetime generation survive every run.
 
 Checks constrain state names, counters, outcome sizes and lease/terminal field consistency. A leased row alone has a non-null lease; terminal rows alone have a terminal timestamp. Composite foreign keys force each delivery's tenant to match both event and endpoint. Unique event keys and event/endpoint pairs prevent duplicate receipts and fan-out rows. UTC-aware `timestamptz` is used throughout.
 
@@ -53,7 +53,7 @@ Checks constrain state names, counters, outcome sizes and lease/terminal field c
 | Endpoint unique `(tenant_id,alias)` / `(tenant_id,id)` | Alias registration and composite FK target |
 | Delivery unique `(event_id,endpoint_id)` | Exactly one delivery per frozen destination |
 | `ready_global (available_at,id) WHERE ready` | Oldest eligible global claim scan |
-| `ready_tenant (tenant_id,available_at,id) WHERE ready` | Tenant ready lookup; no round-robin scheduling |
+| `ready_tenant (tenant_id,available_at,id) WHERE ready` | Oldest eligible delivery seek within a fair-scheduling tenant turn |
 | `expired_leases (lease_until,id) WHERE leased` | Lease recovery scan |
 | `ready_deadlines (deadline,id) WHERE ready` | Ready deadline expiry scan |
 | `outstanding_tenant (tenant_id) WHERE ready/leased` | Admission backlog counts |
@@ -100,7 +100,7 @@ Sweep discovery runs in autocommit and is bounded. Each candidate then gets its 
 
 A run deadline limits new claims. A live leased attempt may succeed after its run deadline until lease expiry. In particular, success is checked before retry-budget exhaustion; the fifth claim can succeed. An expired result is rejected even if it was a 2xx and even if no reaper has run yet.
 
-Attempt `claimed_at`, `lease_until` and `finished_at` are database times. `started_at` remains NULL in Phase 2: the scheduler cannot durably attest the exact instant of HTTP start without a separate worker DB write, and a committed claim may never have sent. A successful outcome records bounded HTTP status/category; lease recovery means the send/effect is uncertain. Attempt history retains the observed category (e.g. `http_503`), while delivery `last_outcome` can explain why it ended (`attempt_limit`, `deadline`, `retry_deadline`). The API exposes this history through its existing tenant-scoped reads; no receipt field changes.
+Attempt `claimed_at`, `lease_until` and `finished_at` are database times. `started_at` remains NULL in Phases 2 and 3: the scheduler cannot durably attest the exact instant of HTTP start without a separate worker DB write, and a committed claim may never have sent. A successful outcome records bounded HTTP status/category; lease recovery means the send/effect is uncertain. Attempt history retains the observed category (e.g. `http_503`), while delivery `last_outcome` can explain why it ended (`attempt_limit`, `deadline`, `retry_deadline`). The API exposes this history through its existing tenant-scoped reads; no receipt field changes.
 
 ## Retry policy and HTTP contract
 
@@ -124,18 +124,43 @@ message = ASCII("v1." + T + "." + E + "." + D + ".") || raw_payload
 signature = lowercase_hex(HMAC-SHA256(destination_secret_utf8, message))
 ```
 
-Headers are `Webhook-Version: v1`, `Webhook-Timestamp: T`, `Webhook-Endpoint-ID: E`, `Webhook-Delivery-ID: D`, `Webhook-Signature: signature`, and `Content-Type: application/json`. The signing helper uses standard-library `hmac`/`hashlib`; tests include a fixed independently computed OpenSSL digest. The worker takes a clock input for deterministic timestamp tests and recomputes the send timestamp on every attempt (same-second attempts may have equal timestamps). Delivery ID is stable across retries and reserved for future replay identity; no replay exists here. Endpoint secrets are provisioned per immutable destination; no secrets, payload dumps, response bodies or arbitrary exception messages are persisted or logged by the dispatcher.
+Headers are `Webhook-Version: v1`, `Webhook-Timestamp: T`, `Webhook-Endpoint-ID: E`, `Webhook-Delivery-ID: D`, `Webhook-Signature: signature`, and `Content-Type: application/json`. The signing helper uses standard-library `hmac`/`hashlib`; tests include a fixed independently computed OpenSSL digest. The worker takes a clock input for deterministic timestamp tests and recomputes the send timestamp on every attempt (same-second attempts may have equal timestamps). Delivery ID is stable across retries and manual replay. Endpoint secrets are provisioned per immutable destination; no secrets, payload dumps, response bodies or arbitrary exception messages are persisted or logged by the dispatcher.
 
-A late 2xx means the receiver may have accepted the operation while the sender rejects the stale result. A dead row can mean permanent rejection, exhaustion before send, or an effect whose acknowledgement was lost. Lease expiry and dispatcher restart cannot cancel an HTTP operation already running at the receiver. Duplicate effects remain possible; later receiver deduplication must use stable delivery identity. Local caps apply to tracked futures in a live dispatcher, not to remote work continuing after a crash or connection loss. The startup barrier is a conservative lease handover, not proof that all remote effects have ended.
+A late 2xx means the receiver may have accepted the operation while the sender rejects the stale result. A dead row can mean permanent rejection, exhaustion before send, or an effect whose acknowledgement was lost. Lease expiry and dispatcher restart cannot cancel an HTTP operation already running at the receiver. The independent receiver deduplicates effects using stable endpoint/delivery identity, even when sender acknowledgement is lost. Local caps apply to tracked futures in a live dispatcher, not to remote work continuing after a crash or connection loss. The startup barrier is a conservative lease handover, not proof that all remote effects have ended.
 
 ## Compatibility, verification and limits
 
-No SQL migration is necessary: Phase 1 already supplied the required lease, generation, counters, deadline, attempt table and indexes. Do not rerun bootstrap against initialized data, reset volumes, modify existing endpoint bindings or rewrite old deadlines. Only the default horizon of newly accepted events changes from 86,400 to 600 seconds. The Compose project/image names stay `webhook-phase1` to retain existing data and configuration. Stored events/receipts, tenant auth, raw-body validation, admission guard and all Phase 1 tests are unchanged.
+No sender SQL migration is necessary: Phase 1 already supplied the required lease, generation, counters, deadline, attempt table and indexes. Do not rerun bootstrap against initialized data, reset volumes, modify existing endpoint bindings or rewrite old deadlines. Only the default horizon of newly accepted events changes from 86,400 to 600 seconds. The Compose project/image names stay `webhook-phase1` to retain existing data and configuration. Stored events/receipts, tenant auth, raw-body validation, admission guard and all Phase 1 tests are unchanged.
 
 The database keeps fsync, synchronous_commit, full_page_writes, data checksums and persistent volumes. A 202 means its transaction committed. Tests use the separate test-db server and a per-run random disposable database. Queue tests use real PostgreSQL sessions, locks and injected transactional failures; scheduler tests combine real DB state with bounded slow fake calls. Unit tests cover deterministic policy/clock/signing and HTTP failures; a real loopback HTTP test and Compose fresh-event demonstration cover actual sockets and signature verification. The lost-COMMIT-acknowledgement test deliberately commits then raises, so it covers the uncertain outcome without dropping the live database network.
 
-Deliberate limits: no manual replay, round-robin or multi-scheduler algorithm, independent receiver simulator, async delivery queue, framework, receiver-effect deduplication, retention or schema privilege redesign. Historical rows keep growing. External public HTTPS, real network partitions, OS process kills at every instruction and power loss are not exhaustively fault-injected. DNS/progress behavior and HTTP timeouts cannot guarantee a hard wall-clock completion bound. The only test-suite warning is the existing Starlette/AnyIO deprecated BlockingPortal alias; pinned dependencies are retained.
+Deliberate limits: one dispatcher, no async delivery queue or broker, no retention cleanup, no external business system. Historical rows keep growing. External public HTTPS, real network partitions, OS process kills at every instruction and power loss are not exhaustively fault-injected. DNS/progress behavior and HTTP timeouts cannot guarantee a hard wall-clock completion bound. The only test-suite warning is the existing Starlette/AnyIO deprecated BlockingPortal alias; pinned dependencies are retained.
 
 The lifecycle uses one small scheduler class and frozen records, direct SQL, one shared finish-under-lock helper for settlement/reaping, and one pure retry decision. The combined receipt/status/lifecycle module could be split if it grows; currently keeping its SQL together makes transaction ordering visible. Retry/HTTP defaults intentionally remain a small Settings record instead of a generic configuration or task framework.
 
 Reference semantics: [PostgreSQL clock functions](https://www.postgresql.org/docs/17/functions-datetime.html), [session advisory locks](https://www.postgresql.org/docs/17/explicit-locking.html#ADVISORY-LOCKS), [HTTPX thread-safe Client](https://www.python-httpx.org/api/), [HTTPX timeout phases](https://www.python-httpx.org/advanced/timeouts/), and [transport retries](https://www.python-httpx.org/advanced/transports/).
+
+
+## Phase 3 scheduling and replay
+
+`SCHEDULING_POLICY=fifo` retains the global `(available_at,id)` ordering. `fair` keeps the sorted provisioned UUID roster (1–128 tenants) and the last successfully claimed tenant. Starting strictly after that cursor, it wraps once and seeks one due delivery using `ready_tenant`. Saturated tenants are skipped; saturated endpoints and every active local delivery ID are excluded inside the same SQL selection in both policies. An old capped endpoint cannot mask a later eligible endpoint. Failed searches never advance the cursor and stop after one roster cycle. A successful claim advances it, then the scheduler repeats only while a local slot is free. Both policies share the original guarded UPDATE, attempt INSERT and commit boundary.
+
+Fairness is an opportunity to **start while eligible**, not equal throughput or completion time. Blocked I/O is nonpreemptive. The cursor is deliberately in memory and resets before the lowest UUID on restart; repeated restarts can bias early opportunities. The fixed roster must contain every provisioned tenant. No backlog list or separate scheduler is constructed.
+
+Replay requires both tenant bearer credentials and the distinct `X-Operator-Token`. Its transaction takes `admission_guard`, then locks the owned delivery. It first returns an existing `(delivery_id,from_run)` audit receipt, regardless of the current state, age or exhausted quota. Otherwise it requires dead state, matching `expected_run`, age no more than seven days from first creation, one token and one free global/tenant backlog slot. Audit insertion, ready transition, per-run reset and token debit commit together. A final-slot intake race cannot admit both. Claims/settlements never acquire the admission guard after a delivery lock, avoiding reverse lock ordering. The authenticated operator has one provisioned audit identity; client-supplied operator names are not accepted.
+
+## Independent receiver and retention
+
+The same PostgreSQL container holds databases `sender` and `receiver`. `sender_runtime` has DML only on sender tables and cannot connect to receiver; receiver roles have no sender-table privileges. `receiver_runtime` writes receiver tables; `receiver_reader` is SELECT-only. Neither runtime role owns tables, creates schemas, inherits another role, or has superuser capabilities. Initialization preserves the original administrator password, sender tables, endpoint URLs/IDs/secrets and named volumes. Sender containers mount only configuration and, for dispatch, destination signing secrets. They cannot read receiver DB/control credentials. The retained administrator files are available only to explicitly invoked local tools.
+
+The receiver is a separate Uvicorn process reached over HTTP at the existing alias URLs. A route maps to its expected endpoint UUID and secret. Bounded raw JSON reads reuse the HTTP boundary helpers; no sender database/pool is used. An independent HMAC computation verifies v1, canonical delivery UUID, expected endpoint, timestamp within 300 seconds and exact raw bytes with `compare_digest`. Duplicate identity headers, stale timestamps and tampering are rejected before database writes.
+
+A verified arrival increments `arrivals` in its own transaction, even when a scripted rejection or business rollback follows. The business transaction explicitly inserts `(endpoint_id,delivery_id)` into `inbox` with `ON CONFLICT DO NOTHING RETURNING`; only a returned row increments `business.effects`. Both writes roll back together. The HTTP 204 is sent only after commit. Concurrent duplicates serialize on the unique key: at most one mutation, and exactly one when a fresh verified transaction commits. The counter is the complete business effect in this lab; this guarantee does not extend to external side effects outside that transaction. Sender attempts alone never prove arrivals.
+
+Event idempotency keys, deliveries, attempts, replay receipts and receiver inbox identities are retained throughout this lab. Any future cleanup must keep publisher dedupe records for the full accepted-key retry contract, replay receipts for command retries, and receiver inbox keys through **every possible resend/manual replay plus in-flight remote lifetime**. A seven-day replay cutoff alone is insufficient: an allowed final replay has its own horizon, and remote handlers can outlive sender leases. Do not delete inbox keys while those resends can still occur.
+
+## Phase 4 measurement contract (no benchmark run here)
+
+Structured process events include acceptance, duplicate submission/replay, cause-specific rejection, claim, settlement with resulting state, expiry, stale settlement, replay, and actual tracked-future count/peak. IDs appear in traces, not unbounded aggregate labels. `app.metrics` reports four-state counts, oldest due age and mean first-claim/current-terminal latency from durable timestamps; attempts and replay times allow per-run analysis. Null `started_at` still means no durable sender assertion of HTTP arrival. Receiver arrival/commit/rollback logs and the separate read-only observer supply receiver evidence. Compose rotates logs at 10 MiB × 3 per service; there is no in-memory metrics buffer.
+
+Fault controls require `LOCAL_DEMO=1`, `RECEIVER_FAULTS=1` and a separate control token; normal Compose defaults to disabled. There is one control row per provisioned endpoint and at most 32 scripted statuses. See README for exact controls. Error scripts run before business acceptance. Delay/gate controls run after commit without holding a DB connection; their HTTP handlers can outlive sender timeouts. The externally observed one-shot gate permits a future crash runner to stop a dispatcher after receiver commit and before its reply. No full crash matrix or Phase 4 load sweep is performed here.

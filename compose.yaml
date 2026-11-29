@@ -2,10 +2,25 @@ name: webhook-phase1
 x-app: &app
   build: .
   image: webhook-phase1-app:local
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: '3'
   environment: &environment
-    DATABASE_URL: postgresql://sender:${POSTGRES_PASSWORD:?Run local_fixture.py first}@db:5432/sender
+    DATABASE_URL: postgresql://sender_runtime:${SENDER_RUNTIME_PASSWORD:?Run scripts.phase3_fixture}@db:5432/sender
     CONFIG_PATH: /service/.local/config.json
     LOCAL_DEMO: '1'
+    GLOBAL_CAP: ${GLOBAL_CAP:-2000}
+    DELIVERY_LIFETIME: ${DELIVERY_LIFETIME:-600}
+    REPLAY_MAX_AGE: ${REPLAY_MAX_AGE:-604800}
+    MAX_CLAIMS: ${MAX_CLAIMS:-5}
+    LEASE_SECONDS: ${LEASE_SECONDS:-30}
+    RETRY_BASE: ${RETRY_BASE:-1}
+    RETRY_CAP: ${RETRY_CAP:-60}
+    POLL_INTERVAL: ${POLL_INTERVAL:-0.1}
+    SWEEP_LIMIT: ${SWEEP_LIMIT:-100}
+    SCHEDULING_POLICY: ${SCHEDULING_POLICY:-fifo}
   volumes:
     - ./.local:/service/.local:ro
 services:
@@ -28,11 +43,16 @@ services:
     <<: *app
     profiles: [tools]
     command: [python, -m, scripts.bootstrap]
+    environment:
+      <<: *environment
+      DATABASE_URL: postgresql://sender:${POSTGRES_PASSWORD}@db:5432/sender
     depends_on:
       db:
         condition: service_healthy
   api:
     <<: *app
+    volumes:
+      - ./.local/config.json:/service/.local/config.json:ro
     ports:
       - '127.0.0.1:8000:8000'
     depends_on:
@@ -48,24 +68,47 @@ services:
     command: [python, -m, app.dispatcher]
     environment:
       <<: *environment
-      SECRETS_PATH: /service/.local/secrets.json
-      WORKERS: ${WORKERS:-4}
-      TENANT_CONCURRENCY: ${TENANT_CONCURRENCY:-2}
-      ENDPOINT_CONCURRENCY: ${ENDPOINT_CONCURRENCY:-1}
+      SECRETS_PATH: /service/.local/signing.json
+      WORKERS: ${WORKERS:-8}
+      TENANT_CONCURRENCY: ${TENANT_CONCURRENCY:-4}
+      ENDPOINT_CONCURRENCY: ${ENDPOINT_CONCURRENCY:-2}
+    volumes:
+      - ./.local/config.json:/service/.local/config.json:ro
+      - ./.local/signing.json:/service/.local/signing.json:ro
     stop_grace_period: 40s
     depends_on:
       db:
         condition: service_healthy
   receiver:
     <<: *app
-    profiles: [tools]
-    command: [python, -m, scripts.http_fixture]
-    # Small local HTTP test fixture, not the later independent receiver simulator.
+    command: [uvicorn, 'receiver.app:create_app', --factory, --host, '0.0.0.0', --port, '9000', --workers, '1', --backlog, '64', --no-access-log]
+    environment:
+      RECEIVER_DATABASE_URL: postgresql://receiver_runtime:${RECEIVER_PASSWORD}@db:5432/receiver
+      RECEIVER_CONFIG: /service/.local/receiver.json
+      LOCAL_DEMO: '1'
+      RECEIVER_FAULTS: ${RECEIVER_FAULTS:-0}
+    volumes:
+      - ./.local/receiver.json:/service/.local/receiver.json:ro
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:9000/healthz', timeout=2)"]
       interval: 2s
       timeout: 3s
       retries: 10
+    depends_on:
+      db:
+        condition: service_healthy
+  receiver-init:
+    <<: *app
+    profiles: [tools]
+    command: [python, -m, scripts.init_receiver]
+    environment:
+      ADMIN_DATABASE_URL: postgresql://sender:${POSTGRES_PASSWORD}@db:5432/sender
+      SENDER_RUNTIME_PASSWORD: ${SENDER_RUNTIME_PASSWORD}
+      RECEIVER_PASSWORD: ${RECEIVER_PASSWORD}
+      RECEIVER_READER_PASSWORD: ${RECEIVER_READER_PASSWORD}
+    depends_on:
+      db:
+        condition: service_healthy
   test-db:
     image: postgres:17.7-bookworm
     profiles: [tools]
@@ -110,6 +153,20 @@ services:
       <<: *environment
       API_URL: http://api:8000
     command: [python, -m, scripts.delivery_demo]
+    depends_on:
+      api:
+        condition: service_healthy
+      receiver:
+        condition: service_healthy
+  phase3-demo:
+    <<: *app
+    profiles: [tools]
+    command: [python, -m, scripts.phase3_demo]
+    environment:
+      <<: *environment
+      API_URL: http://api:8000
+      RECEIVER_READER_URL: postgresql://receiver_reader:${RECEIVER_READER_PASSWORD}@db:5432/receiver
+      RECEIVER_CONTROL_TOKEN: ${RECEIVER_CONTROL_TOKEN}
     depends_on:
       api:
         condition: service_healthy

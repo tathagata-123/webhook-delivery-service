@@ -10,13 +10,17 @@ import anyio
 import psycopg
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg_pool import PoolTimeout, TooManyRequests
 from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.db import make_pool
-from app.intake import publish, register_endpoint, reject
+from app.intake import publish, register_endpoint, reject, replay
+from app.metrics import emit
 from app.queue_store import delivery_status, event_status
 from app.settings import load_settings
 
@@ -32,6 +36,7 @@ class AdmissionLimit:
             await self.app(scope, receive, send)
             return
         if not self.slots.acquire(blocking=False):
+            emit('rejection', reason='server_saturated', status=503)
             response = JSONResponse({'detail': {'reason': 'server_saturated'}}, 503,
                                     headers={'Retry-After': '1'})
             await response(scope, receive, send)
@@ -50,9 +55,18 @@ def authenticate(request: Request, credentials: HTTPAuthorizationCredentials = D
         digest = hashlib.sha256(credentials.credentials.encode()).hexdigest()
         for tenant in request.app.state.settings.tenants:
             if hmac.compare_digest(digest, tenant['credential_hash']):
-                return UUID(tenant['id'])
+                request.state.tenant_id = UUID(tenant['id'])
+                return request.state.tenant_id
     raise HTTPException(401, detail={'reason': 'invalid_credentials'},
                         headers={'WWW-Authenticate': 'Bearer'})
+
+
+def operator(request: Request, tenant_id=Depends(authenticate),
+             token: str = Header('', alias='X-Operator-Token')):
+    if len(token) > 256 or not hmac.compare_digest(
+            hashlib.sha256(token.encode()).hexdigest(), request.app.state.settings.operator_hash):
+        reject(403, 'operator_required')
+    return tenant_id
 
 
 def invalid_constant(value):
@@ -109,6 +123,17 @@ def create_app(settings=None):
     app.state.settings = settings
     app.add_middleware(AdmissionLimit, limit=settings.concurrency)
 
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request, exc):
+        emit('rejection', reason='validation', status=422, tenant_id=getattr(request.state, 'tenant_id', None))
+        return await request_validation_exception_handler(request, exc)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(request, exc):
+        reason = exc.detail.get('reason', 'http_error') if isinstance(exc.detail, dict) else 'http_error'
+        emit('rejection', reason=reason, status=exc.status_code, tenant_id=getattr(request.state, 'tenant_id', None))
+        return JSONResponse({'detail': exc.detail}, exc.status_code, headers=exc.headers)
+
     async def db_unavailable(request, exc):
         reason = 'database_unavailable'
         if isinstance(exc, (PoolTimeout, TooManyRequests)):
@@ -117,6 +142,7 @@ def create_app(settings=None):
             reason = 'guard_busy'
         elif isinstance(exc, psycopg.errors.QueryCanceled):
             reason = 'database_timeout'
+        emit('rejection', reason=reason, status=503, tenant_id=getattr(request.state, 'tenant_id', None))
         return JSONResponse({'detail': {'reason': reason}}, 503, headers={'Retry-After': '1'})
 
     for error in (PoolTimeout, TooManyRequests, psycopg.OperationalError):
@@ -164,6 +190,18 @@ def create_app(settings=None):
     @app.get('/v1/events/{event_id}')
     def get_event(event_id: UUID, request: Request, tenant_id=Depends(authenticate)):
         return event_status(request.app.state.pool, tenant_id, event_id)
+
+    @app.post('/v1/deliveries/{delivery_id}/replay', status_code=202)
+    async def replay_delivery(delivery_id: UUID, request: Request, tenant_id=Depends(operator)):
+        _, body = await read_object(request, settings)
+        if (set(body) != {'expected_run', 'reason'} or type(body['expected_run']) is not int
+                or not 1 <= body['expected_run'] < 2147483647
+                or not isinstance(body['reason'], str) or not 1 <= len(body['reason']) <= 256
+                or not body['reason'].strip() or '\x00' in body['reason']):
+            reject(422, 'invalid_replay')
+        result = await run_in_threadpool(replay, request.app.state.pool, settings, tenant_id,
+                                        delivery_id, body['expected_run'], body['reason'])
+        return JSONResponse(jsonable_encoder(result), 202)
 
     @app.get('/v1/deliveries/{delivery_id}')
     def get_delivery(delivery_id: UUID, request: Request, tenant_id=Depends(authenticate),

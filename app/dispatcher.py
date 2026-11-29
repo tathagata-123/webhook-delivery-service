@@ -8,11 +8,13 @@ from collections import Counter
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from threading import Event
+from uuid import UUID
 
 import psycopg
 from psycopg.rows import dict_row
 
 from app import queue_store
+from app.metrics import emit
 from app.settings import load_settings
 from app.worker import make_client, send_once
 
@@ -51,6 +53,27 @@ class Dispatcher:
         self.starting = True
         self.accepting = True
         self.submit_failed = False
+        self.roster = sorted(UUID(t['id']) for t in settings.tenants)
+        self.last_tenant = None
+        self.peak = 0
+
+    def claim_next(self, blocked_tenants, blocked_endpoints, active_ids):
+        if self.settings.scheduling_policy == 'fifo':
+            return queue_store.claim_one(self.conn, self.settings, blocked_tenants, blocked_endpoints, active_ids)
+        # Strictly after the last successful tenant, wrapping once; idle turns do not advance it.
+        start = 0
+        if self.last_tenant is not None:
+            start = (self.roster.index(self.last_tenant) + 1) % len(self.roster)
+        for offset in range(len(self.roster)):
+            tenant = self.roster[(start + offset) % len(self.roster)]
+            if tenant in blocked_tenants:
+                continue
+            claim = queue_store.claim_one(self.conn, self.settings, blocked_tenants,
+                                          blocked_endpoints, active_ids, tenant_id=tenant)
+            if claim is not None:
+                self.last_tenant = tenant
+                return claim
+        return None
 
     def step(self):
         # Only this thread reads/writes pending; expired running calls still occupy slots.
@@ -66,6 +89,7 @@ class Dispatcher:
                 queue_store.settle(self.conn, claim, outcome, self.settings, self.uniform)
             finally:
                 del self.pending[future]
+                emit('futures', outstanding=len(self.pending), peak=self.peak)
 
         queue_store.sweep(self.conn, self.settings, self.uniform)  # Even with no free slots.
         if self.starting:
@@ -78,8 +102,7 @@ class Dispatcher:
         endpoints = Counter(c.endpoint_id for c in self.pending.values())
         active_ids = [c.id for c in self.pending.values()]
         while self.accepting and not self.stop.is_set() and len(self.pending) < self.settings.workers:
-            claim = queue_store.claim_one(
-                self.conn, self.settings,
+            claim = self.claim_next(
                 [tenant for tenant, n in tenants.items() if n >= self.settings.tenant_concurrency],
                 [endpoint for endpoint, n in endpoints.items() if n >= self.settings.endpoint_concurrency],
                 active_ids,
@@ -94,6 +117,8 @@ class Dispatcher:
                 self.submit_failed = True
                 break  # This confirmed claim has an orphan lease; recovery will close it.
             self.pending[future] = claim
+            self.peak = max(self.peak, len(self.pending))
+            emit('futures', outstanding=len(self.pending), peak=self.peak)
             tenants[claim.tenant_id] += 1
             endpoints[claim.endpoint_id] += 1
             active_ids.append(claim.id)
@@ -122,6 +147,7 @@ class Dispatcher:
                 except BaseException as exc:
                     log.error('Worker failed while stopping delivery=%s exception=%s', claim.id, type(exc).__name__)
             self.pending.clear()
+            emit('futures', outstanding=0, peak=self.peak)
 
 
 def main():
