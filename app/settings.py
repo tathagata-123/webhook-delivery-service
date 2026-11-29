@@ -30,7 +30,24 @@ class Settings:
     max_payload: int = 65536
     concurrency: int = 16
     body_timeout: float = 5.0
-    delivery_lifetime: int = 86400
+    delivery_lifetime: int = 600
+    workers: int = 4
+    tenant_concurrency: int = 2
+    endpoint_concurrency: int = 1
+    lease_seconds: float = 30
+    max_claims: int = 5
+    retry_base: float = 1
+    retry_cap: float = 60
+    poll_interval: float = 0.1
+    sweep_limit: int = 100
+
+    def __post_init__(self):
+        for name in ('workers', 'tenant_concurrency', 'endpoint_concurrency', 'max_claims',
+                     'sweep_limit', 'lease_seconds', 'poll_interval', 'delivery_lifetime'):
+            if getattr(self, name) <= 0:
+                raise ValueError(name + ' must be positive')
+        if self.retry_base < 0 or self.retry_cap < 0:
+            raise ValueError('Retry delays must be nonnegative')
 
 
 def load_settings() -> Settings:
@@ -65,4 +82,7 @@ def load_settings() -> Settings:
         endpoint_ids.add(binding.id)
         bindings.append(binding)
     return Settings(os.environ['DATABASE_URL'], tuple(config['tenants']),
-                    tuple(bindings), config['operator_hash'])
+                    tuple(bindings), config['operator_hash'],
+                    workers=int(os.environ.get('WORKERS', '4')),
+                    tenant_concurrency=int(os.environ.get('TENANT_CONCURRENCY', '2')),
+                    endpoint_concurrency=int(os.environ.get('ENDPOINT_CONCURRENCY', '1')))

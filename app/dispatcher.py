@@ -1,0 +1,150 @@
+"""One scheduler session, one accounting thread, at most W submitted HTTP futures."""
+import json
+import logging
+import os
+import random
+import signal
+from collections import Counter
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from pathlib import Path
+from threading import Event
+
+import psycopg
+from psycopg.rows import dict_row
+
+from app import queue_store
+from app.settings import load_settings
+from app.worker import make_client, send_once
+
+
+LOCK_ID = 846237190214  # Fixed session advisory lock, scoped to this database.
+log = logging.getLogger(__name__)
+
+
+def open_scheduler(settings):
+    conn = psycopg.connect(settings.database_url, autocommit=True, row_factory=dict_row,
+                           connect_timeout=3, application_name='webhook-dispatcher',
+                           options='-c timezone=UTC -c default_transaction_isolation=read\\ committed '
+                                   '-c lock_timeout=500 -c statement_timeout=3000 '
+                                   '-c idle_in_transaction_session_timeout=5000',
+                           keepalives_idle=5, keepalives_interval=2, keepalives_count=3)
+    try:
+        locked = conn.execute('SELECT pg_try_advisory_lock(%s) AS locked', (LOCK_ID,)).fetchone()['locked']
+        if not locked:
+            log.error('Another dispatcher holds the scheduler advisory lock')
+            raise RuntimeError('Another dispatcher holds the scheduler advisory lock')
+    except BaseException:
+        conn.close()
+        raise
+    return conn  # Closing this dedicated session releases the lock; never reconnect it.
+
+
+class Dispatcher:
+    def __init__(self, conn, settings, executor, send, stop, uniform=random.uniform):
+        self.conn = conn
+        self.settings = settings
+        self.executor = executor
+        self.send = send
+        self.stop = stop
+        self.uniform = uniform
+        self.pending = {}
+        self.starting = True
+        self.accepting = True
+        self.submit_failed = False
+
+    def step(self):
+        # Only this thread reads/writes pending; expired running calls still occupy slots.
+        for future, claim in list(self.pending.items()):
+            if not future.done():
+                continue
+            try:
+                outcome = future.result()
+            except BaseException as exc:
+                log.error('Worker failed delivery=%s generation=%s exception=%s; lease retained',
+                          claim.id, claim.generation, type(exc).__name__)
+            else:
+                queue_store.settle(self.conn, claim, outcome, self.settings, self.uniform)
+            finally:
+                del self.pending[future]
+
+        queue_store.sweep(self.conn, self.settings, self.uniform)  # Even with no free slots.
+        if self.starting:
+            inherited = self.conn.execute("SELECT EXISTS (SELECT 1 FROM deliveries WHERE state = 'leased') AS busy").fetchone()['busy']
+            if inherited:
+                return
+            self.starting = False
+
+        tenants = Counter(c.tenant_id for c in self.pending.values())
+        endpoints = Counter(c.endpoint_id for c in self.pending.values())
+        active_ids = [c.id for c in self.pending.values()]
+        while self.accepting and not self.stop.is_set() and len(self.pending) < self.settings.workers:
+            claim = queue_store.claim_one(
+                self.conn, self.settings,
+                [tenant for tenant, n in tenants.items() if n >= self.settings.tenant_concurrency],
+                [endpoint for endpoint, n in endpoints.items() if n >= self.settings.endpoint_concurrency],
+                active_ids,
+            )
+            if claim is None or self.stop.is_set():
+                break
+            try:
+                future = self.executor.submit(self.send, claim)
+            except Exception as exc:
+                log.error('Submit failed delivery=%s exception=%s; stopping claims', claim.id, type(exc).__name__)
+                self.accepting = False
+                self.submit_failed = True
+                break  # This confirmed claim has an orphan lease; recovery will close it.
+            self.pending[future] = claim
+            tenants[claim.tenant_id] += 1
+            endpoints[claim.endpoint_id] += 1
+            active_ids.append(claim.id)
+
+    def run(self):
+        try:
+            while True:
+                if self.stop.is_set():
+                    self.accepting = False
+                self.step()
+                if not self.accepting and not self.pending:
+                    break
+                # futures.wait/Event.wait use local monotonic time, outside transactions.
+                if self.pending:
+                    wait(self.pending, timeout=self.settings.poll_interval, return_when=FIRST_COMPLETED)
+                else:
+                    self.stop.wait(self.settings.poll_interval)
+            if self.submit_failed:
+                raise RuntimeError('Submission failed; restart to reconcile the orphan lease')
+        finally:
+            # A DB error is fatal. Never reconnect or send another claim. Observe every
+            # remaining future without DB writes; leases cover uncertain outcomes.
+            for future, claim in self.pending.items():
+                try:
+                    future.result()
+                except BaseException as exc:
+                    log.error('Worker failed while stopping delivery=%s exception=%s', claim.id, type(exc).__name__)
+            self.pending.clear()
+
+
+def main():
+    logging.basicConfig(level=logging.INFO, format='%(levelname)s %(message)s')
+    logging.getLogger('httpx').setLevel(logging.WARNING)  # URLs may carry private query values.
+    settings = load_settings()
+    secrets = json.loads(Path(os.environ.get('SECRETS_PATH', '.local/secrets.json')).read_text())
+    stop = Event()
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(signum, lambda *_: stop.set())
+    try:
+        # Session/lock outlive the executor; client closes only after its workers stop.
+        with open_scheduler(settings) as conn:
+            with make_client(settings.workers) as client:
+                with ThreadPoolExecutor(max_workers=settings.workers) as executor:
+                    dispatcher = Dispatcher(conn, settings, executor,
+                                            lambda claim: send_once(client, claim, secrets), stop)
+                    dispatcher.run()
+    except Exception as exc:
+        # Exception messages can contain URLs, credentials or arbitrary receiver text.
+        log.error('Dispatcher stopped: %s', type(exc).__name__)
+        raise SystemExit(1)
+
+
+if __name__ == '__main__':
+    main()

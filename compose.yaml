@@ -43,6 +43,29 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+  dispatcher:
+    <<: *app
+    command: [python, -m, app.dispatcher]
+    environment:
+      <<: *environment
+      SECRETS_PATH: /service/.local/secrets.json
+      WORKERS: ${WORKERS:-4}
+      TENANT_CONCURRENCY: ${TENANT_CONCURRENCY:-2}
+      ENDPOINT_CONCURRENCY: ${ENDPOINT_CONCURRENCY:-1}
+    stop_grace_period: 40s
+    depends_on:
+      db:
+        condition: service_healthy
+  receiver:
+    <<: *app
+    profiles: [tools]
+    command: [python, -m, scripts.http_fixture]
+    # Small local HTTP test fixture, not the later independent receiver simulator.
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:9000/healthz', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 10
   test-db:
     image: postgres:17.7-bookworm
     profiles: [tools]
@@ -79,6 +102,18 @@ services:
     command: [python, -m, scripts.demo]
     depends_on:
       api:
+        condition: service_healthy
+  delivery-demo:
+    <<: *app
+    profiles: [tools]
+    environment:
+      <<: *environment
+      API_URL: http://api:8000
+    command: [python, -m, scripts.delivery_demo]
+    depends_on:
+      api:
+        condition: service_healthy
+      receiver:
         condition: service_healthy
 volumes:
   sender_data:
