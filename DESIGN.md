@@ -1,4 +1,4 @@
-# Receipt, delivery and receiver lifecycle — Phases 1–3
+# Receipt, delivery and receiver lifecycle — Phases 1–3 + subscriptions
 
 ## Intake transaction
 
@@ -8,15 +8,19 @@ The API authenticates from the fixed tenant roster, validates bounded raw input,
 
 1. `SELECT singleton FROM admission_guard FOR UPDATE` is the first statement, by itself.
 2. In the next statement, resolve `(tenant_id, idempotency_key)`. Equal bytes return the original receipt; different bytes return 409. The hash is stored for later use but is not used as a substitute for byte equality.
-3. Read registered endpoints once, ordered by alias/UUID. Reject an empty set.
-4. Count ready and leased deliveries globally and for the tenant. Check `used + fanout` against both caps.
+3. For a new event, extract the optional top-level `type` from the raw JSON. Validate a present value against `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`; no wildcard is allowed. Select tenant endpoints with an `EXISTS` subscription match on this exact type or `*`, ordered by alias/UUID. Missing type matches only `*`. Reject zero destinations as `no_endpoints` if none are registered, otherwise `no_matching_endpoints`.
+4. Count ready and leased deliveries globally and for the tenant. Check `used + matching fanout` against both caps.
 5. Read database clock time after obtaining the guard. Refill with `min(burst, balance + rate * max(0, now - last_refill))`; advance last_refill to `max(now, last_refill)`. PostgreSQL numeric preserves fractional tokens.
 6. Insert the immutable event, insert one delivery per frozen endpoint, and debit exactly one token. Read the immutable receipt within the same transaction.
 7. Commit, return the pooled connection, then return 202. Any exception rolls back everything, including token/refill state.
 
 READ COMMITTED matters: a guard waiter must acquire a new statement snapshot **after** the prior holder commits. Combining locking and admission checks into one SQL statement can use a stale snapshot. Guard serialization makes count-based admission correct without counters. Manual replay uses the same guard protocol before locking its delivery row. The global guard is intentionally a throughput bottleneck suitable for this project's first phase; benchmark before redesigning it.
 
-Registration also uses one explicit transaction: guard, existing binding lookup, tenant endpoint count/cap, insert, commit. A repeated binding is checked before the cap. No endpoint mutation/deactivation exists. The immutable event and endpoint triggers also reject direct SQL updates/deletes. Ordinary clients have no DB access. Runtime processes now use separate restricted roles; only the explicitly invoked initializer receives the original local administrator credential.
+Registration also uses one explicit transaction: guard, existing binding/subscription lookup, tenant endpoint count/cap, endpoint plus subscription inserts, commit. The API accepts a trusted alias and optional `event_types` (omitted means `["*"]`), rejects unknown fields, and requires 1–16 distinct ordinary types or the single wildcard. Repeated bindings and equivalent sets (ignoring order) return the existing endpoint before the cap check. Changed bindings return `immutable_binding_mismatch`; changed sets return `immutable_subscriptions_mismatch`, both 409. A failed subscription insert rolls back the endpoint and every earlier subscription insert.
+
+`subscriptions` has primary key `(tenant_id,endpoint_id,event_type)` and a composite foreign key to `endpoints(tenant_id,id)`. Its text column uses deterministic `C` collation for ASCII, case-sensitive matching; SQL checks the per-row format and uniqueness, while registration enforces set cardinality and wildcard exclusivity. The existing immutable-row trigger prevents updates/deletes. Only initial registration inserts subscriptions; no API can append or replace them. Ordinary clients have no DB access. Runtime processes use restricted roles; the initializer grants sender SELECT/INSERT on this table.
+
+Routing happens at acceptance so backlog admission and destination creation share one atomic decision. `EXISTS` returns each endpoint at most once. The stored delivery rows are the frozen destination set: later endpoint registrations cannot change receipts, and retries/replay never consult subscriptions. Legacy accepted payloads bypass new type validation on an exact-byte retry. New events parse the existing payload for routing only; raw bytes and SHA-256 remain untouched, with no redundant type column. There are no dynamic subscription changes, hierarchies, regex subscriptions or payload filters. Event and endpoint immutability triggers remain in place.
 
 Status operations each use one explicit read transaction and tenant predicates before accessing history. Their membership is immutable; future mutable status/history is a live view at READ COMMITTED, not a cross-statement historical snapshot. Independent keyset pagination bounds both audit lists. Readiness uses a small read transaction. Bootstrap creates schema and tenants atomically in an empty database.
 
@@ -27,6 +31,7 @@ Status operations each use one explicit read transaction and tenant predicates b
 | `admission_guard` | Bootstrap inserts the singleton; admission paths lock it; never remove it |
 | `tenants` | Bootstrap seeds; intake updates the bucket under the guard |
 | `endpoints` | Registration under guard; immutable afterward |
+| `subscriptions` | Inserted with the endpoint under the guard; immutable type membership |
 | `events` | Intake under guard; immutable raw bytes, hash, key and acceptance time |
 | `deliveries` | Intake inserts ready/run 1/generation 0/claim count 0; scheduler claims, settles and expires |
 | `attempts` | Scheduler inserts one open row per confirmed claim and closes only that generation |
@@ -51,6 +56,7 @@ Checks constrain state names, counters, outcome sizes and lease/terminal field c
 | Event unique `(tenant_id,idempotency_key)` | Idempotency lookup |
 | Event unique `(tenant_id,id)` | Tenant-scoped status lookup and composite FK target |
 | Endpoint unique `(tenant_id,alias)` / `(tenant_id,id)` | Alias registration and composite FK target |
+| Subscription primary key `(tenant_id,endpoint_id,event_type)` | Unique tenant-scoped membership and indexed `EXISTS` probe |
 | Delivery unique `(event_id,endpoint_id)` | Exactly one delivery per frozen destination |
 | `ready_global (available_at,id) WHERE ready` | Oldest eligible global claim scan |
 | `ready_tenant (tenant_id,available_at,id) WHERE ready` | Oldest eligible delivery seek within a fair-scheduling tenant turn |
@@ -130,7 +136,7 @@ A late 2xx means the receiver may have accepted the operation while the sender r
 
 ## Compatibility, verification and limits
 
-No sender SQL migration is necessary: Phase 1 already supplied the required lease, generation, counters, deadline, attempt table and indexes. Do not rerun bootstrap against initialized data, reset volumes, modify existing endpoint bindings or rewrite old deadlines. Only the default horizon of newly accepted events changes from 86,400 to 600 seconds. The Compose project/image names stay `webhook-phase1` to retain existing data and configuration. Stored events/receipts, tenant auth, raw-body validation, admission guard and all Phase 1 tests are unchanged.
+Phases 2/3 needed no sender SQL migration. This extension requires the one-time `sql/migrate_subscriptions.sql` on pre-subscription databases, with services stopped: BEGIN, acquire the admission guard, create the constrained table, backfill every existing endpoint with `*`, install the immutable trigger, COMMIT. DDL and backfill roll back together on failure; no existing rows are rewritten. Rerun `receiver-init` afterward for runtime SELECT/INSERT grants. Fresh `sender.sql` already includes the table and trigger. README provides the exact commands. Do not rerun bootstrap against initialized data, reset volumes, modify existing bindings or rewrite old deadlines. The Compose project/image names stay `webhook-phase1` to retain existing data and configuration. Stored events/receipts, tenant auth, raw-body validation and admission guard semantics are preserved.
 
 The database keeps fsync, synchronous_commit, full_page_writes, data checksums and persistent volumes. A 202 means its transaction committed. Tests use the separate test-db server and a per-run random disposable database. Queue tests use real PostgreSQL sessions, locks and injected transactional failures; scheduler tests combine real DB state with bounded slow fake calls. Unit tests cover deterministic policy/clock/signing and HTTP failures; a real loopback HTTP test and Compose fresh-event demonstration cover actual sockets and signature verification. The lost-COMMIT-acknowledgement test deliberately commits then raises, so it covers the uncertain outcome without dropping the live database network.
 

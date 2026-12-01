@@ -36,6 +36,7 @@ def main():
         admin.execute(sql.SQL('GRANT USAGE ON SCHEMA public TO {}').format(sql.Identifier(sender_role)))
         admin.execute(sql.SQL('''GRANT SELECT, INSERT, UPDATE ON admission_guard, tenants, endpoints,
                          events, deliveries, attempts, replays TO {}''').format(sql.Identifier(sender_role)))
+        admin.execute(sql.SQL('GRANT SELECT, INSERT ON subscriptions TO {}').format(sql.Identifier(sender_role)))
         exists = admin.execute('SELECT 1 FROM pg_database WHERE datname = %s', (receiver_database,)).fetchone()
         if not exists:
             admin.execute(sql.SQL('CREATE DATABASE {}').format(sql.Identifier(receiver_database)))

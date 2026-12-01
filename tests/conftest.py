@@ -53,7 +53,7 @@ def settings(database_url):
 def conn(database_url, settings):
     with psycopg.connect(database_url, autocommit=True, row_factory=dict_row) as conn:
         with conn.transaction():
-            conn.execute('TRUNCATE replays, attempts, deliveries, events, endpoints, tenants, admission_guard')
+            conn.execute('TRUNCATE replays, attempts, deliveries, events, subscriptions, endpoints, tenants, admission_guard')
             conn.execute('INSERT INTO admission_guard VALUES (true)')
             for tenant in settings.tenants:
                 conn.execute('''

@@ -1,6 +1,8 @@
 """Admission is serialized by one guard; no network calls occur in a transaction."""
 import hashlib
+import json
 import math
+import re
 from datetime import timedelta
 from uuid import uuid4
 
@@ -10,6 +12,13 @@ from app.queue_store import receipt
 from app.metrics import emit
 
 
+EVENT_TYPE_PATTERN = r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}'
+
+
+def valid_event_type(value):
+    return isinstance(value, str) and re.fullmatch(EVENT_TYPE_PATTERN, value) is not None
+
+
 def reject(status, reason, retry_after=None):
     headers = None
     if retry_after is not None:
@@ -17,7 +26,12 @@ def reject(status, reason, retry_after=None):
     raise HTTPException(status, detail={'reason': reason}, headers=headers)
 
 
-def register_endpoint(pool, settings, tenant_id, alias):
+def register_endpoint(pool, settings, tenant_id, alias, event_types=('*',)):
+    if (not isinstance(event_types, (list, tuple)) or not 1 <= len(event_types) <= 16
+            or any(value != '*' and not valid_event_type(value) for value in event_types)
+            or len(set(event_types)) != len(event_types)
+            or ('*' in event_types and len(event_types) != 1)):
+        reject(422, 'invalid_event_types')
     binding = None
     for candidate in settings.bindings:
         if candidate.tenant_id == tenant_id and candidate.alias == alias:
@@ -33,6 +47,11 @@ def register_endpoint(pool, settings, tenant_id, alias):
             if existing is not None:
                 if (existing['id'], existing['receiver_url'], existing['secret_ref']) != (binding.id, binding.url, binding.secret_ref):
                     reject(409, 'immutable_binding_mismatch')
+                subscriptions = conn.execute('''
+                    SELECT event_type FROM subscriptions WHERE tenant_id = %s AND endpoint_id = %s
+                ''', (tenant_id, existing['id'])).fetchall()
+                if {row['event_type'] for row in subscriptions} != set(event_types):
+                    reject(409, 'immutable_subscriptions_mismatch')
                 return {'endpoint_id': existing['id'], 'alias': alias}, 200
             cap = conn.execute('SELECT endpoint_cap FROM tenants WHERE id = %s',
                                (tenant_id,)).fetchone()['endpoint_cap']
@@ -44,6 +63,10 @@ def register_endpoint(pool, settings, tenant_id, alias):
                 INSERT INTO endpoints (id, tenant_id, alias, receiver_url, secret_ref)
                 VALUES (%s, %s, %s, %s, %s)
             ''', (binding.id, tenant_id, alias, binding.url, binding.secret_ref))
+            for event_type in sorted(event_types):
+                conn.execute('''
+                    INSERT INTO subscriptions (tenant_id, endpoint_id, event_type) VALUES (%s, %s, %s)
+                ''', (tenant_id, binding.id, event_type))
     return {'endpoint_id': binding.id, 'alias': alias}, 201
 
 
@@ -61,12 +84,25 @@ def publish(pool, settings, tenant_id, key, raw):
                 emit('duplicate_submission', tenant_id=tenant_id, event_id=event['id'])
                 return receipt(conn, event)
 
+            # New events only: legacy accepted bytes must still return their original receipt.
+            payload = json.loads(raw)
+            event_type = payload.get('type')
+            if 'type' in payload and not valid_event_type(event_type):
+                reject(422, 'invalid_event_type')
             endpoints = conn.execute('''
-                SELECT id FROM endpoints WHERE tenant_id = %s ORDER BY alias, id
-            ''', (tenant_id,)).fetchall()
+                SELECT e.id FROM endpoints e WHERE e.tenant_id = %s
+                  AND EXISTS (
+                    SELECT 1 FROM subscriptions s
+                    WHERE s.tenant_id = e.tenant_id AND s.endpoint_id = e.id
+                      AND (s.event_type = '*' OR s.event_type = %s)
+                  )
+                ORDER BY e.alias, e.id
+            ''', (tenant_id, event_type)).fetchall()
             fanout = len(endpoints)
             if fanout == 0:
-                reject(422, 'no_endpoints')
+                registered = conn.execute('SELECT 1 FROM endpoints WHERE tenant_id = %s LIMIT 1',
+                                          (tenant_id,)).fetchone()
+                reject(422, 'no_matching_endpoints' if registered else 'no_endpoints')
             bucket = admission(conn, settings, tenant_id, fanout)
 
             event = {'id': uuid4(), 'tenant_id': tenant_id, 'accepted_at': bucket['now_at']}

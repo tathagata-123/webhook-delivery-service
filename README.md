@@ -1,6 +1,6 @@
-# Webhook delivery service — Phase 3
+# Webhook delivery service — Phase 3 + event subscriptions
 
-Synchronous FastAPI/PostgreSQL sender with FIFO or fair tenant scheduling, bounded HTTP workers, finite retries, operator replay and an independently running transactional receiver. Stable receipts, destination identities, exact signed bytes and all Phase 1/2 behavior are preserved. There is one dispatcher, no broker, ORM, dashboard or additional infrastructure.
+Synchronous FastAPI/PostgreSQL sender with event-type subscriptions, selective fan-out, FIFO or fair tenant scheduling, bounded HTTP workers, finite retries, operator replay and an independently running transactional receiver. Stable receipts, destination identities and exact signed bytes are preserved. There is one dispatcher, no broker, ORM, dashboard or additional infrastructure.
 
 ## Build, initialize and start
 
@@ -13,8 +13,9 @@ python3 -m scripts.phase3_fixture
 dc() { docker compose --env-file .local/compose.env --env-file .local/phase3.env "$@"; }
 dc build api
 dc up -d --wait db
-# ONLY for a fresh, empty sender database; OMIT on an existing Phase 1/2 installation:
+# ONLY for a fresh, empty sender database; OMIT on an existing installation:
 dc run --rm bootstrap
+# Existing pre-subscription databases: apply the migration below before continuing.
 # Both fresh and existing installations; safe to repeat:
 dc run --rm receiver-init
 dc up -d --wait api receiver dispatcher
@@ -28,28 +29,49 @@ The project/image name `webhook-phase1`, named volumes, existing endpoint UUIDs,
 
 Tests use the separate `test-db` server and randomly named disposable sender and receiver databases. Only those fixtures are cleared/dropped. Tests also create and remove uniquely named restricted roles; installed databases are never reset.
 
+### Upgrade an existing sender database
+
+Stop the services and any demo runners before applying this **one-time** migration. It transactionally creates `subscriptions` and backfills every registered endpoint with `*`; existing events, receipts, deliveries and attempt history remain unchanged. Fresh bootstrap already includes this table, so skip the migration on fresh installations. Reapplying fails without changing data.
+
+```sh
+dc stop api dispatcher receiver
+dc build api
+dc up -d --wait db
+dc exec -T db psql -U sender -d sender -v ON_ERROR_STOP=1 < sql/migrate_subscriptions.sql
+dc run --rm receiver-init  # grant sender_runtime SELECT/INSERT on subscriptions
+dc up -d --wait api receiver dispatcher
+```
+
+Do not rerun bootstrap or delete volumes. `/readyz` rejects an unmigrated schema. Keep services stopped if migration or role initialization fails.
+
 ## API and admission
 
 Open http://localhost:8000/docs. Tenant bearer tokens are in the local fixture's `secrets.json`. Tenant identity comes from authentication, never request fields. Foreign and unknown delivery/event UUIDs return the same 404.
 
 | Route | Behavior |
 | --- | --- |
-| `POST /v1/endpoints` | Alias-only activation of a provisioned immutable endpoint; 201 new / 200 duplicate |
-| `POST /v1/events` | Bounded raw JSON object, `Idempotency-Key`; stable committed 202 receipt |
+| `POST /v1/endpoints` | Provisioned alias plus optional immutable `event_types`; 201 new / 200 equivalent set |
+| `POST /v1/events` | Bounded raw JSON object, optional `type`, `Idempotency-Key`; stable committed 202 receipt |
 | `GET /v1/events/{id}` | Frozen destination membership and current state |
 | `GET /v1/deliveries/{id}` | Current run/state, prior attempts and replay receipts |
 | `POST /v1/deliveries/{id}/replay` | Tenant bearer **plus** `X-Operator-Token`; body `{"expected_run":1,"reason":"investigate lost reply"}` |
 | `GET /healthz`, `GET /readyz` | Process liveness / schema readiness |
+
+Register with `{"alias":"primary","event_types":["order.created","payment.completed"]}`. Omitted `event_types` means `["*"]`. Supply 1–16 distinct strings; ordinary types match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` (1–64 ASCII characters). `*` must stand alone. Unknown request fields, duplicates, empty lists and malformed values are rejected. Trusted aliases and endpoint caps still apply. Repeating an alias with the same set in any order returns 200 and its original ID; another set returns 409 `immutable_subscriptions_mismatch`. Binding drift still returns `immutable_binding_mismatch`.
+
+Publish `{"type":"order.created","order_id":101}` to match that exact, case-sensitive type and all wildcard subscribers. A missing `type` reaches only wildcard subscribers; a present `type` must use the ordinary format (`*` and null are invalid). The original bytes and hash are retained. Identical previously accepted bytes return the stored receipt before type validation or routing, including legacy payloads. No registered endpoints gives 422 `no_endpoints`; existing endpoints with no match gives 422 `no_matching_endpoints`. Neither creates work nor consumes a token.
+
+Routing occurs at acceptance under the admission guard: matching endpoints determine backlog admission and the deliveries inserted in the same transaction. Each destination appears once, ordered by alias/UUID in receipts. Subscriptions cannot be changed or extended after registration. Later registrations cannot change accepted destinations; retries and replay use the stored delivery identity. There are no topic hierarchies, patterns, payload filters or subscription-update API.
 
 Replay reasons are 1–256 characters, nonblank and without NUL. Successful commands return 202 with their stored audit receipt (`delivery_id`, `from_run`, `to_run`, operator identity, reason, replay time). Repeating an authorized command returns that original receipt even after the new run is terminal or quotas are exhausted. Replays require an owned dead delivery, matching run and age within seven days from first creation. Each new replay costs one token and one backlog slot. It keeps the delivery/endpoint/payload identity and lifetime generation, resets per-run claim count and grants a new start horizon.
 
 | Status | Cause-specific `detail.reason` |
 | --- | --- |
 | 401 / 403 | `invalid_credentials` / `operator_required` |
-| 409 / 410 | `idempotency_conflict`, `replay_conflict` / `replay_too_old` |
+| 409 / 410 | `idempotency_conflict`, `immutable_binding_mismatch`, `immutable_subscriptions_mismatch`, `replay_conflict` / `replay_too_old` |
 | 429 | `tenant_rate`, `tenant_backlog`, `endpoint_cap` |
 | 503 | `global_backlog`, `server_saturated`, `pool_busy`, `guard_busy`, `database_timeout`, `database_unavailable` |
-| 422 / 413 / 415 | Invalid input or alias / body too large / content type |
+| 422 / 413 / 415 | Invalid input/alias, `invalid_event_types`, `invalid_event_type`, `no_endpoints`, `no_matching_endpoints` / body too large / content type |
 
 New publishes cost one token regardless of fan-out. Delayed ready retries and leased deliveries remain outstanding. Duplicate accepted keys resolve before capacity/rate checks; changed bytes give 409. Guard-serialized checks prevent concurrent intake/replay from taking the same final slot. Quota errors include a Retry-After hint, not a reservation.
 
@@ -110,6 +132,16 @@ Sender events: acceptance, duplicate submission, rejection by bounded reason, cl
 
 ## Demonstrations and executed results
 
+Subscription demo (safe with existing wildcard registrations):
+
+```sh
+dc run --rm tests python -m scripts.subscription_demo
+```
+
+This uses the local Alpha bindings, FastAPI's in-process HTTP client and real PostgreSQL on the existing isolated `test-db`. It creates and removes only its own randomly named demo database. It prints event/delivery IDs, compares receipts with PostgreSQL rows and checks duplicate receipts and exact bytes. It demonstrates primary=`order.created,payment.completed`, backup=`order.created,order.cancelled`, audit=`*`: `order.created` → all three, `payment.completed` → primary/audit, `order.cancelled` → backup/audit, `customer.updated` → audit. Delivery dispatch is covered by the unchanged integration suite and older demos below.
+
+Extension 1 verification: unchanged baseline **156 passed in 10.14s**; rebuilt full suite **199 passed in 14.16s**, including 43 focused subscription cases and restricted-role registration/publication. One existing Starlette/AnyIO deprecation warning remains. The standalone subscription demo passed with **four events / eight deliveries**, verified PostgreSQL rows, exact payload bytes/hash and identical duplicate receipts. Migration backfill, failure rollback and repeat refusal were exercised in disposable PostgreSQL databases; the installed sender database was not migrated. Earlier live-demo results are retained below.
+
 With existing work drained, run new events through the same dispatcher implementation under its advisory lock:
 
 ```sh
@@ -138,11 +170,11 @@ The original Phase 1 receipt `8d7937f4-d9f3-4be2-a438-514723b8e22c` remained unc
 app/       api.py, intake.py, queue_store.py, dispatcher.py, settings.py, metrics.py
            db.py, policy.py, signing.py, worker.py, __init__.py
 receiver/  app.py, observe.py
-sql/       sender.sql, receiver.sql
+sql/       sender.sql, receiver.sql, migrate_subscriptions.sql
 scripts/   bootstrap.py, local_fixture.py, phase3_fixture.py, init_receiver.py
-           demo.py, delivery_demo.py, phase3_demo.py, http_fixture.py
+           demo.py, delivery_demo.py, phase3_demo.py, subscription_demo.py, http_fixture.py
 tests/     conftest.py; test_api, test_intake, test_schema, test_policy, test_worker,
-           test_queue, test_dispatcher, test_phase3, test_receiver (.py)
+           test_queue, test_dispatcher, test_phase3, test_receiver, test_subscriptions (.py)
 compose.yaml, Dockerfile, requirements.in, requirements.txt, pytest.ini
 README.md, DESIGN.md
 ```
@@ -165,7 +197,7 @@ README.md, DESIGN.md
 | `compose.yaml`, `Dockerfile` | Independent receiver, scoped mounts/roles, tools, bounded logs and packaging |
 | `README.md`, `DESIGN.md` | Commands, scopes, results, transaction invariants and retention/measurement contracts |
 
-Physical LOC includes blank/comment lines; docs, generated fixture files and caches excluded:
+Historical Phase 3 LOC snapshot (before this subscription extension). Physical LOC includes blank/comment lines; docs, generated fixture files and caches excluded:
 
 | Component | Phase 2 | Phase 3 | Increase |
 | --- | ---: | ---: | ---: |
@@ -177,6 +209,8 @@ Physical LOC includes blank/comment lines; docs, generated fixture files and cac
 | Compose/Docker/dependencies/test/git configuration | 219 | 277 | 58 |
 | Total | 2,702 | 3,914 | 1,212 |
 
-Application Python including receiver is **1,274 lines**, up **425** from Phase 2; sender-only growth is 23.0%. Receiver faults account for much of its 195-line HTTP module; its 35-line observer is separate. The unchanged sender schema remains 110 lines.
+At Phase 3, application Python including receiver was **1,274 lines**, up **425** from Phase 2; sender-only growth was 23.0%. Receiver faults account for much of its 195-line HTTP module; its 35-line observer is separate. The subscription extension adds a small table and acceptance-time routing; dispatcher, worker, retry policy and receiver code remain unchanged.
+
+Extension 1 adds **55 physical sender application lines** (1,044 → 1,099, including blanks/comments); schema, migration, tests, demo and documentation are counted separately. Study this extension in order: `sql/sender.sql` → `sql/migrate_subscriptions.sql` → `app/intake.py` (`valid_event_type`, registration, publish) → `app/api.py` → `scripts/init_receiver.py` → `tests/test_subscriptions.py` → `scripts/subscription_demo.py`.
 
 Study in this order: DESIGN → both SQL schemas → settings/db → intake/API replay → queue_store/dispatcher → signing/worker → receiver/app → metrics/observer → initialization/demo scripts → new tests. Transactions and loops are explicit. A future common HTTP-boundary module could remove the receiver's import of sender API helpers; no abstraction is currently needed for scheduling or inbox deduplication. No required Phase 3 check is outstanding. Full Phase 4 load/crash benchmarks, power-loss/partition testing, retention cleanup and external business effects are deliberately outside this phase.

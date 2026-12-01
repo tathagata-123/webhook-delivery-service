@@ -215,8 +215,11 @@ def test_slow_headers_keep_remote_work_after_timeout(receiver):
 
 
 def test_initialize_restricted_roles_repeat_safely(service, receiver_database, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.api import create_app as sender_app
     from scripts import init_receiver
     from psycopg.conninfo import conninfo_to_dict
+    from tests.test_intake import headers
     prefix = 'test_' + uuid4().hex
     roles = [prefix + suffix for suffix in ('_sender', '_receiver', '_reader')]
     variables = list(init_receiver.ROLES.values())
@@ -247,6 +250,13 @@ def test_initialize_restricted_roles_repeat_safely(service, receiver_database, m
                 conn.execute('SELECT * FROM deliveries')
                 with pytest.raises(psycopg.errors.InsufficientPrivilege):
                     conn.execute(sql.SQL('SET ROLE {}').format(sql.Identifier(roles[1])))
+            runtime_url = make_conninfo(service.settings.database_url, user=roles[0], password='isolated-test-password')
+            with TestClient(sender_app(replace(service.settings, database_url=runtime_url))) as client:
+                result = client.post('/v1/endpoints', headers=headers(service), json={
+                    'alias': 'primary', 'event_types': ['order.created']})
+                assert result.status_code == 201
+                result = client.post('/v1/events', headers=headers(service), content=b'{"type":"order.created"}')
+                assert result.status_code == 202 and len(result.json()['deliveries']) == 1
         finally:
             for role in roles:
                 for conn in (service.conn, observer):

@@ -19,7 +19,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.db import make_pool
-from app.intake import publish, register_endpoint, reject, replay
+from app.intake import EVENT_TYPE_PATTERN, publish, register_endpoint, reject, replay
 from app.metrics import emit
 from app.queue_store import delivery_status, event_status
 from app.settings import load_settings
@@ -157,28 +157,47 @@ def create_app(settings=None):
         try:
             with request.app.state.pool.connection() as conn:
                 with conn.transaction():
-                    row = conn.execute('SELECT singleton FROM admission_guard').fetchone()
+                    row = conn.execute('''SELECT singleton FROM admission_guard
+                                          WHERE to_regclass('public.subscriptions') IS NOT NULL''').fetchone()
                     if row is None:
                         reject(503, 'schema_unavailable', 1)
         except psycopg.errors.UndefinedTable:
             reject(503, 'schema_unavailable', 1)
         return {'status': 'ready'}
 
-    @app.post('/v1/endpoints', status_code=201, responses={200: {'description': 'Already registered'}},
+    event_type_schema = {'type': 'string', 'minLength': 1, 'maxLength': 64,
+                         'pattern': '^' + EVENT_TYPE_PATTERN + '$'}
+
+    @app.post('/v1/endpoints', status_code=201,
+              responses={200: {'description': 'Same binding and subscription set, regardless of order'},
+                         409: {'description': 'immutable_binding_mismatch or immutable_subscriptions_mismatch'}},
               openapi_extra={'requestBody': {'required': True, 'content': {'application/json': {
                   'schema': {'type': 'object', 'required': ['alias'], 'additionalProperties': False,
-                             'properties': {'alias': {'type': 'string', 'example': 'primary'}}}}}}})
+                             'properties': {'alias': {'type': 'string', 'example': 'primary'},
+                                            'event_types': {
+                                                'description': 'Immutable, case-sensitive subscriptions; omitted means ["*"].',
+                                                'default': ['*'], 'oneOf': [
+                                                    {'type': 'array', 'minItems': 1, 'maxItems': 16,
+                                                     'uniqueItems': True, 'items': event_type_schema},
+                                                    {'type': 'array', 'minItems': 1, 'maxItems': 1,
+                                                     'items': {'type': 'string', 'enum': ['*']}}]}}}}}}})
     async def register(request: Request, tenant_id=Depends(authenticate)):
         _, body = await read_object(request, settings)
-        if set(body) != {'alias'} or not isinstance(body['alias'], str) or not 1 <= len(body['alias']) <= 64:
-            reject(422, 'alias_only')
+        if (set(body) - {'alias', 'event_types'} or not isinstance(body.get('alias'), str)
+                or not 1 <= len(body['alias']) <= 64):
+            reject(422, 'invalid_endpoint_request')
         result, status = await run_in_threadpool(register_endpoint, request.app.state.pool,
-                                               settings, tenant_id, body['alias'])
+                                               settings, tenant_id, body['alias'], body.get('event_types', ['*']))
         return JSONResponse(jsonable_encoder(result), status)
 
     @app.post('/v1/events', status_code=202,
+              description='New events route by exact, case-sensitive type or wildcard. Without type, only '
+                          'wildcard endpoints match. Identical accepted bytes return the original receipt '
+                          'before type validation or routing. No destinations: 422 no_endpoints or '
+                          'no_matching_endpoints; neither consumes a token.',
               openapi_extra={'requestBody': {'required': True, 'content': {'application/json': {
-                  'schema': {'type': 'object', 'example': {'type': 'demo', 'number': 1}}}}}})
+                  'schema': {'type': 'object', 'properties': {'type': event_type_schema},
+                             'example': {'type': 'order.created', 'order_id': 101}}}}}})
     async def ingest(request: Request, tenant_id=Depends(authenticate),
                      key: str = Header('', alias='Idempotency-Key')):
         if not 1 <= len(key) <= 128 or any(ord(c) < 33 or ord(c) > 126 for c in key):
