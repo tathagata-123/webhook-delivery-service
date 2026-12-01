@@ -43,8 +43,19 @@ class Settings:
     sweep_limit: int = 100
     scheduling_policy: str = 'fifo'
     replay_max_age: int = 604800
+    circuit_breaker_enabled: bool = False
+    circuit_breaker_failure_threshold: int = 5
+    circuit_breaker_cooldown_seconds: float = 30
 
     def __post_init__(self):
+        if type(self.circuit_breaker_enabled) is not bool:
+            raise ValueError('circuit_breaker_enabled must be a Boolean')
+        if (type(self.circuit_breaker_failure_threshold) is not int
+                or not 1 <= self.circuit_breaker_failure_threshold <= 1000):
+            raise ValueError('circuit_breaker_failure_threshold must be an integer in 1..1000')
+        cooldown = self.circuit_breaker_cooldown_seconds
+        if type(cooldown) not in (int, float) or not 0 < cooldown <= 3600 or not math.isfinite(cooldown):
+            raise ValueError('circuit_breaker_cooldown_seconds outside (0,3600]')
         bounds = {'workers': 128, 'tenant_concurrency': 128, 'endpoint_concurrency': 128,
                   'max_claims': 100, 'sweep_limit': 1000, 'lease_seconds': 3600,
                   'poll_interval': 10, 'delivery_lifetime': 604800, 'replay_max_age': 604800,
@@ -105,11 +116,17 @@ def load_settings() -> Settings:
         endpoint_ids.add(binding.id)
         bindings.append(binding)
     overrides = {}
+    enabled = os.environ.get('CIRCUIT_BREAKER_ENABLED', 'false').strip().lower()
+    if enabled not in ('true', 'false'):
+        raise ValueError('CIRCUIT_BREAKER_ENABLED must be true or false')
+    overrides['circuit_breaker_enabled'] = enabled == 'true'
     for name in ('workers', 'tenant_concurrency', 'endpoint_concurrency', 'global_cap',
-                 'delivery_lifetime', 'max_claims', 'replay_max_age', 'sweep_limit'):
+                 'delivery_lifetime', 'max_claims', 'replay_max_age', 'sweep_limit',
+                 'circuit_breaker_failure_threshold'):
         if name.upper() in os.environ:
             overrides[name] = int(os.environ[name.upper()])
-    for name in ('lease_seconds', 'retry_base', 'retry_cap', 'poll_interval'):
+    for name in ('lease_seconds', 'retry_base', 'retry_cap', 'poll_interval',
+                 'circuit_breaker_cooldown_seconds'):
         if name.upper() in os.environ:
             overrides[name] = float(os.environ[name.upper()])
     return Settings(os.environ['DATABASE_URL'], tuple(config['tenants']), tuple(bindings),

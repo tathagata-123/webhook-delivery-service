@@ -4,6 +4,7 @@ import logging
 import os
 import random
 import signal
+import time
 from collections import Counter
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
@@ -14,6 +15,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from app import queue_store
+from app.circuit_breaker import CircuitBreaker
 from app.metrics import emit
 from app.settings import load_settings
 from app.worker import make_client, send_once
@@ -42,13 +44,16 @@ def open_scheduler(settings):
 
 
 class Dispatcher:
-    def __init__(self, conn, settings, executor, send, stop, uniform=random.uniform):
+    def __init__(self, conn, settings, executor, send, stop, uniform=random.uniform, clock=time.monotonic):
         self.conn = conn
         self.settings = settings
         self.executor = executor
         self.send = send
         self.stop = stop
         self.uniform = uniform
+        self.circuit_breaker = (CircuitBreaker(settings.circuit_breaker_failure_threshold,
+                                              settings.circuit_breaker_cooldown_seconds, clock)
+                                if settings.circuit_breaker_enabled else None)
         self.pending = {}
         self.starting = True
         self.accepting = True
@@ -85,8 +90,16 @@ class Dispatcher:
             except BaseException as exc:
                 log.error('Worker failed delivery=%s generation=%s exception=%s; lease retained',
                           claim.id, claim.generation, type(exc).__name__)
+                if self.circuit_breaker is not None:
+                    self.circuit_breaker.inconclusive(claim.endpoint_id, 'worker_exception')
             else:
-                queue_store.settle(self.conn, claim, outcome, self.settings, self.uniform)
+                accepted = queue_store.settle(self.conn, claim, outcome, self.settings, self.uniform)
+                # settle returns only after COMMIT; rejected results carry no health evidence.
+                if self.circuit_breaker is not None:
+                    if accepted:
+                        self.circuit_breaker.record(claim.endpoint_id, outcome)
+                    else:
+                        self.circuit_breaker.inconclusive(claim.endpoint_id, 'stale_settlement')
             finally:
                 del self.pending[future]
                 emit('futures', outstanding=len(self.pending), peak=self.peak)
@@ -102,9 +115,14 @@ class Dispatcher:
         endpoints = Counter(c.endpoint_id for c in self.pending.values())
         active_ids = [c.id for c in self.pending.values()]
         while self.accepting and not self.stop.is_set() and len(self.pending) < self.settings.workers:
+            blocked_endpoints = {endpoint for endpoint, n in endpoints.items()
+                                 if n >= self.settings.endpoint_concurrency}
+            if self.circuit_breaker is not None:
+                # Recompute per slot: submitting a probe must block the very next claim.
+                blocked_endpoints.update(self.circuit_breaker.blocked_endpoints(endpoints))
             claim = self.claim_next(
                 [tenant for tenant, n in tenants.items() if n >= self.settings.tenant_concurrency],
-                [endpoint for endpoint, n in endpoints.items() if n >= self.settings.endpoint_concurrency],
+                blocked_endpoints,
                 active_ids,
             )
             if claim is None or self.stop.is_set():
@@ -117,6 +135,8 @@ class Dispatcher:
                 self.submit_failed = True
                 break  # This confirmed claim has an orphan lease; recovery will close it.
             self.pending[future] = claim
+            if self.circuit_breaker is not None:
+                self.circuit_breaker.submitted(claim.endpoint_id)
             self.peak = max(self.peak, len(self.pending))
             emit('futures', outstanding=len(self.pending), peak=self.peak)
             tenants[claim.tenant_id] += 1

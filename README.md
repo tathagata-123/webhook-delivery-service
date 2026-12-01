@@ -1,6 +1,6 @@
-# Webhook delivery service — Phase 3 + event subscriptions
+# Webhook delivery service — Phase 3 + subscriptions and endpoint circuits
 
-Synchronous FastAPI/PostgreSQL sender with event-type subscriptions, selective fan-out, FIFO or fair tenant scheduling, bounded HTTP workers, finite retries, operator replay and an independently running transactional receiver. Stable receipts, destination identities and exact signed bytes are preserved. There is one dispatcher, no broker, ORM, dashboard or additional infrastructure.
+Synchronous FastAPI/PostgreSQL sender with event-type subscriptions, selective fan-out, FIFO or fair tenant scheduling, optional endpoint circuit breakers, bounded HTTP workers, finite retries, operator replay and an independently running transactional receiver. Stable receipts, destination identities and exact signed bytes are preserved. There is one dispatcher, no broker, ORM, dashboard or additional infrastructure.
 
 ## Build, initialize and start
 
@@ -83,6 +83,9 @@ Bodies are bounded at 65,536 bytes with a five-second read timeout, including ch
 | --- | --- | --- |
 | Dispatcher W / tenant slots / endpoint slots | 8 / 4 / 2 | Each 1–128; `WORKERS`, `TENANT_CONCURRENCY`, `ENDPOINT_CONCURRENCY` |
 | Scheduling policy | `fifo` | `SCHEDULING_POLICY=fifo` or `fair` |
+| Endpoint circuit breaker | `false` | `CIRCUIT_BREAKER_ENABLED=true` or `false` (case-insensitive) |
+| Consecutive circuit failures | 5 | Integer 1–1,000; `CIRCUIT_BREAKER_FAILURE_THRESHOLD` |
+| Circuit cooldown | 30 seconds | Finite `(0,3600]`; `CIRCUIT_BREAKER_COOLDOWN_SECONDS` |
 | Sender global outstanding backlog | 2,000 | 1–1,000,000; `GLOBAL_CAP` on API |
 | Tenant backlog / endpoint cap | 500 / 8 | 1–1,000,000 / 1–8; tenant config seeded into DB |
 | Tenant token refill / burst | 10 operations/s / 20 | 0.001–100,000 / 1–100,000; tenant config seeded into DB |
@@ -102,6 +105,40 @@ Example: `SCHEDULING_POLICY=fair WORKERS=8 TENANT_CONCURRENCY=4 ENDPOINT_CONCURR
 FIFO selects the globally oldest eligible `(available_at,id)`. Fair mode scans the sorted provisioned tenant UUID roster strictly after the last successful tenant, wrapping once; it grants one oldest eligible delivery per turn and repeats while slots remain. Both policies filter saturated tenants/endpoints and every locally active ID **before** ordering/selection, so an old capped endpoint cannot hide another endpoint. Failed searches do not advance the cursor. Restart resets it before the lowest UUID. Fairness means opportunity to start while eligible; blocked I/O cannot be preempted.
 
 A session advisory lock permits one dispatcher per sender database. One bounded future map counts expired-but-running calls until completion. Startup drains inherited leases through recovery before claiming. A DB connection failure stops claims and requires restart; no reconnect or second scheduler is introduced. HTTP phase timeouts are not total wall-clock deadlines. Sender caps constrain local futures; remote handlers can continue after timeout, dispatcher exit or restart.
+
+### Endpoint circuit breaker (Extension 2)
+
+Independent retries can keep many different deliveries hitting one unavailable destination. The optional circuit breaker adds endpoint health to the existing claim eligibility checks. It is disabled by default and requires no migration or additional dependencies.
+
+| Endpoint state | Dispatch behavior |
+| --- | --- |
+| CLOSED | Normal claims; qualifying failures count consecutively, healthy responses reset the count, neutral outcomes leave it unchanged |
+| OPEN | Block new claims during cooldown; existing requests finish normally. After cooldown, wait for all local requests to that endpoint to drain |
+| HALF_OPEN | Submit one eligible ready delivery as a probe; healthy closes/resets, failure or inconclusive result reopens for a full cooldown |
+
+Cooldown expiration alone does not start a probe: an eligible delivery, free worker and tenant/endpoint capacity must exist. Inside each worker-filling iteration, the scheduler combines circuit-blocked and concurrency-blocked endpoints in the existing SQL exclusion **before claiming**. Successful probe submission changes state to HALF_OPEN before the next selection. FIFO and fair use the same restriction. Blocked deliveries acquire no lease, attempt, generation increment or worker slot; idle dispatchers use the usual poll wait.
+
+Health classification is separate from retry decisions. HTTP 408/429/5xx, connection errors, network interruptions and timeouts count as failures. Timeout is a practical signal, not proof of unavailability. Valid 2xx and terminal HTTP responses (including 400 and redirects) indicate responsiveness; a 400 still makes that delivery dead. Missing secrets, invalid destinations, TLS certificate errors, lease expiry, local exceptions and stale settlements are neutral. Only accepted, committed settlements update health. Outcomes arriving while OPEN cannot change health; stale, exceptional or neutral probes reopen. Database exceptions retain the existing fatal shutdown behavior.
+
+Enable with the existing `dc` function:
+
+```sh
+dc build api
+CIRCUIT_BREAKER_ENABLED=true CIRCUIT_BREAKER_FAILURE_THRESHOLD=5 CIRCUIT_BREAKER_COOLDOWN_SECONDS=30 dc up -d dispatcher
+dc logs --tail=100 dispatcher
+```
+
+For local Python execution, with dependencies and the existing `DATABASE_URL`, `CONFIG_PATH`, `SECRETS_PATH` and applicable `LOCAL_DEMO` environment configured, and destinations reachable:
+
+```sh
+CIRCUIT_BREAKER_ENABLED=true CIRCUIT_BREAKER_FAILURE_THRESHOLD=5 CIRCUIT_BREAKER_COOLDOWN_SECONDS=30 python3 -m app.dispatcher
+```
+
+Use only one dispatcher. Restart with `CIRCUIT_BREAKER_ENABLED=false` to disable. Invalid flags, fractional thresholds, nonpositive/nonfinite cooldowns and values above the documented bounds are rejected.
+
+The scheduler alone owns a small dictionary keyed by endpoint UUID. An injectable `time.monotonic()` clock controls cooldowns. Restart loses health history and starts CLOSED; inherited leases still follow the original startup recovery barrier. This uses consecutive failures in scheduler settlement order, not a rolling failure-rate window or distributed coordination. Already-running requests are never cancelled and may fail after the threshold is reached. OPEN does not alter the four delivery states, `available_at`, retry budgets or deadlines. Sweeps can still expire deliveries; replayed work obeys the same eligibility restrictions. Opening does not pause deadlines or guarantee eventual delivery.
+
+Transition-only JSON events are `circuit_opened`, `circuit_probe_started`, `circuit_closed` and `circuit_reopened`, with endpoint ID, previous/new state, bounded reason and failure count. Polls do not repeat transition logs; no response body or credential is included.
 
 ## Receiver controls and observations reserved for Phase 4
 
@@ -131,6 +168,28 @@ dc logs --tail=100 api dispatcher receiver
 Sender events: acceptance, duplicate submission, rejection by bounded reason, claim, settlement/resulting state, expiry, stale settlement, replay/duplicate replay and actual future count/peak. DB summaries expose state counts, oldest due age and mean first-claim/current-terminal latency. Durable creation/claim/finish/replay timestamps support per-run calculations. Receiver evidence comes from `arrivals`, `inbox`, `business`, `faults` and arrival/commit/rollback logs through the independent SELECT-only reader. Sender records alone do not prove arrival. Logs rotate at 10 MiB × 3 per service; no unbounded metrics or task buffer is used.
 
 ## Demonstrations and executed results
+
+Circuit breaker demo (real signed HTTP and the receiver's existing fault controls):
+
+```sh
+dc build api
+dc run --rm tests
+dc run --rm tests python -m scripts.circuit_breaker_demo
+```
+
+The demo creates and drops only its own random sender/receiver databases on `test-db`, starts a separate loopback receiver process, and uses the normal dispatcher/advisory lock. It requires no installed services or subscription changes. It publishes six deliveries each to Alpha and Beta, scripts repeated 503s for Alpha, and uses threshold 2 / cooldown 3 seconds / two workers. It prints transition events and delivery rows at each checkpoint, verifies no extra Alpha claims or timestamp changes while blocked, restores Alpha, observes one probe and drains the remaining work. Temporary processes and fault controls are cleaned up on exit.
+
+Extension 2 verification: baseline **199 passed in 14.77s**; final full suite **250 passed in 13.85s**, with the existing Starlette/AnyIO deprecation warning. Tests cover monotonic cooldown boundaries, health classification, both-policy claim exclusions, single probes, old in-flight requests, stale/exceptional probes, uncertain settlement commit, deadline sweeps, replay, restart recovery and disabled behavior. The subscription demo was rerun successfully: **four events / eight deliveries**, exact bytes and identical duplicate receipts.
+
+Executed demo: **12 succeeded, 14 attempts, 14 receiver arrivals, 12 inbox keys and 12 business effects**. All six healthy Beta deliveries completed while Alpha remained OPEN. Observed Alpha trace (fields abbreviated):
+
+```text
+23:20:17.533655Z circuit_opened        CLOSED -> OPEN      failure_threshold  count=2
+23:20:20.554907Z circuit_probe_started OPEN -> HALF_OPEN   probe_submitted    count=2
+23:20:20.583655Z circuit_closed        HALF_OPEN -> CLOSED healthy_response   count=0
+```
+
+Endpoint: `03077e01-cb56-545a-81ec-bc4e1cdda4cc`. Alpha stayed ready during cooldown, then had one leased probe before dispatch resumed. This is a correctness demonstration; Phase 4 performance experiments remain out of scope.
 
 Subscription demo (safe with existing wildcard registrations):
 
@@ -168,13 +227,13 @@ The original Phase 1 receipt `8d7937f4-d9f3-4be2-a438-514723b8e22c` remained unc
 
 ```text
 app/       api.py, intake.py, queue_store.py, dispatcher.py, settings.py, metrics.py
-           db.py, policy.py, signing.py, worker.py, __init__.py
+           circuit_breaker.py, db.py, policy.py, signing.py, worker.py, __init__.py
 receiver/  app.py, observe.py
 sql/       sender.sql, receiver.sql, migrate_subscriptions.sql
 scripts/   bootstrap.py, local_fixture.py, phase3_fixture.py, init_receiver.py
-           demo.py, delivery_demo.py, phase3_demo.py, subscription_demo.py, http_fixture.py
+           demo.py, delivery_demo.py, phase3_demo.py, subscription_demo.py, circuit_breaker_demo.py, http_fixture.py
 tests/     conftest.py; test_api, test_intake, test_schema, test_policy, test_worker,
-           test_queue, test_dispatcher, test_phase3, test_receiver, test_subscriptions (.py)
+           test_queue, test_dispatcher, test_circuit_breaker, test_phase3, test_receiver, test_subscriptions (.py)
 compose.yaml, Dockerfile, requirements.in, requirements.txt, pytest.ini
 README.md, DESIGN.md
 ```
@@ -213,4 +272,6 @@ At Phase 3, application Python including receiver was **1,274 lines**, up **425*
 
 Extension 1 adds **55 physical sender application lines** (1,044 → 1,099, including blanks/comments); schema, migration, tests, demo and documentation are counted separately. Study this extension in order: `sql/sender.sql` → `sql/migrate_subscriptions.sql` → `app/intake.py` (`valid_event_type`, registration, publish) → `app/api.py` → `scripts/init_receiver.py` → `tests/test_subscriptions.py` → `scripts/subscription_demo.py`.
 
-Study in this order: DESIGN → both SQL schemas → settings/db → intake/API replay → queue_store/dispatcher → signing/worker → receiver/app → metrics/observer → initialization/demo scripts → new tests. Transactions and loops are explicit. A future common HTTP-boundary module could remove the receiver's import of sender API helpers; no abstraction is currently needed for scheduling or inbox deduplication. No required Phase 3 check is outstanding. Full Phase 4 load/crash benchmarks, power-loss/partition testing, retention cleanup and external business effects are deliberately outside this phase.
+Extension 2 adds approximately **121 physical sender application lines** (1,099 → 1,220, including blanks/comments). Study `app/policy.py` → `app/circuit_breaker.py` (`health`, `Circuit`, `CircuitBreaker`) → `app/dispatcher.py` (`step`, exclusions and settlement order) → `app/settings.py` / `compose.yaml` → `tests/test_circuit_breaker.py` / `tests/test_dispatcher.py` → `scripts/circuit_breaker_demo.py`. Queue SQL, workers, retry decisions and subscription routing remain unchanged by Extension 2.
+
+Study the full project in this order: DESIGN → both SQL schemas → settings/db → intake/API replay → queue_store/dispatcher → signing/worker → receiver/app → metrics/observer → initialization/demo scripts → new tests. Transactions and loops are explicit. A future common HTTP-boundary module could remove the receiver's import of sender API helpers; no abstraction is currently needed for scheduling or inbox deduplication. No required Phase 3 check is outstanding. Full Phase 4 load/crash benchmarks, power-loss/partition testing, retention cleanup and external business effects are deliberately outside this phase.

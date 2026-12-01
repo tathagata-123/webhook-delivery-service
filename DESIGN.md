@@ -1,4 +1,4 @@
-# Receipt, delivery and receiver lifecycle — Phases 1–3 + subscriptions
+# Receipt, delivery and receiver lifecycle — Phases 1–3 + subscriptions and endpoint circuits
 
 ## Intake transaction
 
@@ -77,14 +77,47 @@ The one scheduler thread owns `future -> immutable Claim` accounting. Workers re
 
 Each scheduler iteration:
 
-1. Collect completed futures, call `result()` to observe exceptions, and attempt fenced settlement. Remove a future only when it is done, including stale completions.
+1. Collect completed futures, call `result()` to observe exceptions, and attempt fenced settlement. With circuit breaking enabled, update health only after accepted committed settlement; an inconclusive probe reopens. Remove a future only when it is done, including stale completions.
 2. Run a sweep of at most 100 discovered expired leases or exhausted/overdue ready rows. This runs even if all worker slots are occupied.
 3. During cold startup, check whether **any** leased row remains. Wait/reap until none remains before claiming even unrelated work. A bounded sweep may need multiple iterations.
-4. Count tenant/endpoint usage from all remaining futures, including expired-but-running calls. For each free slot, query one eligible row with saturated tenants/endpoints and every locally active delivery ID excluded **before** `ORDER BY available_at,id LIMIT 1`.
-5. Submit only that committed claim and add its future to the map. The map has at most W entries; no query batch is enqueued. A free executor thread alone is not permission to submit.
+4. Count tenant/endpoint usage from all remaining futures, including expired-but-running calls. For each free slot, combine saturated endpoints with circuit-blocked endpoints, then query one eligible row with those endpoints, saturated tenants and every locally active delivery ID excluded **before** `ORDER BY available_at,id LIMIT 1`.
+5. Submit only that committed claim and add its future to the map. An eligible OPEN endpoint becomes HALF_OPEN only after successful submission. The map has at most W entries; no query batch is enqueued. A free executor thread alone is not permission to submit.
 6. Wait up to 0.1 seconds using futures/Event waits (local monotonic time). Every next iteration checks DB state; no transaction remains open while waiting.
 
 Submission failure stops further claims. Known outstanding futures are observed and settled; the confirmed claim without a returned future retains its lease for recovery, and the dispatcher exits. A claim function never returns before COMMIT completes, so an uncertain claim commit never causes a send. Unexpected worker exceptions are logged by exception type and delivery/generation only; no guessed settlement is written. A fatal DB error leaves uncertain claims to recovery, drains/observes workers and exits without reconnecting. Keyboard shutdown sets an Event; the scheduler stops accepting work and settles the remainder. Hard termination is covered by leases. HTTP phase timeouts do not bound total drain duration; Compose's 40-second grace can end in a hard kill.
+
+## Endpoint circuit breaker (Extension 2)
+
+Per-delivery backoff cannot suppress a stream of different deliveries to one failing endpoint. `app/circuit_breaker.py` adds one scheduler-owned dictionary keyed by endpoint UUID. Each `Circuit` stores only `state`, `failures` and `cooldown_until`; absent records mean CLOSED. Workers know nothing about it. `Settings` defaults to disabled, threshold 5 (integer 1–1,000) and cooldown 30 seconds (finite `(0,3600]`). README gives Compose/local commands and the isolated real-HTTP demonstration. No SQL migration is required for circuit breaking.
+
+```text
+CLOSED -- consecutive qualifying failures reach threshold --> OPEN
+OPEN   -- cooldown elapsed + old local futures drained
+          + eligible delivery successfully submitted ------> HALF_OPEN
+HALF_OPEN -- accepted healthy response --------------------> CLOSED (count = 0)
+HALF_OPEN -- failure / neutral / stale / exception ---------> OPEN (new cooldown)
+```
+
+`blocked_endpoints(in_flight)` computes exclusions without transitioning on a timer. The scheduler unions these with endpoint concurrency limits before `claim_next`, retaining the same FIFO/fair SQL filter. The union is recalculated per free slot; `submitted()` changes OPEN to HALF_OPEN before the next selection. HALF_OPEN excludes every further claim for that endpoint. Ordinary availability, deadline, budget, tenant caps and global capacity still apply. No eligible work means the existing polling wait. Blocked endpoints consume no claims, attempts, leases, generations or worker slots; no synthetic health requests or additional scheduler is introduced.
+
+While OPEN, old futures occupy their ordinary slots, including after lease expiry. Their deliveries settle or recover normally, but cannot change health, restart cooldown or close OPEN. Even after cooldown, those futures must all be removed before a probe starts. Therefore, the only HALF_OPEN future must be the probe: no probe ID, circuit generation/epoch or additional in-flight map is needed.
+
+Circuit health remains separate from `policy.decision`:
+
+| Signal | Circuit interpretation |
+| --- | --- |
+| HTTP 408/429/5xx; `connection_error`, `connection_interrupted`, `timeout` | Qualifying failure |
+| Valid HTTP with existing `success` or `terminal` policy kind | Healthy responsiveness, including 400/redirects; delivery semantics unchanged |
+| `missing_secret`, `invalid_destination`, `tls_certificate`, `lease_expired`, invalid status or unknown local outcome | Neutral; no CLOSED counter change |
+| Stale settlement or unexpected worker exception | No health evidence; reopen only if this was the HALF_OPEN probe |
+
+A timeout is a practical signal rather than definitive unavailability. A healthy signal closes a probe without promising delivery success: HTTP 400 still settles dead. CLOSED failures count in the order the scheduler processes accepted outcomes; healthy resets, neutral neither increments nor resets. This is consecutive counting, not a rolling rate window.
+
+`step()` obtains the result, calls `queue_store.settle`, uses its Boolean **after transaction commit**, then removes the future with existing accounting. Rejected/stale results cannot affect CLOSED or OPEN; inconclusive HALF_OPEN results reopen for a full cooldown. Worker exceptions also reopen probes while retaining recoverable leases. If settlement raises a database exception (including uncertain commit), no health update occurs: the existing fatal shutdown drains workers and exits. That terminated instance's state is discarded on restart; no reconnect or guessed settlement is added.
+
+The injected default `time.monotonic()` clock measures cooldowns only. Database clocks still fence ownership/deadlines; log timestamps are descriptive wall time. `metrics.emit` emits `circuit_opened`, `circuit_probe_started`, `circuit_closed`, `circuit_reopened`, with endpoint, previous/new states, bounded reason and failure count. There is no repeated poll event, arbitrary HTTP text or credential logging.
+
+OPEN changes no durable state, due time, retry budget or deadline. Sweeps continue with every endpoint blocked; deadlines can kill ready deliveries during cooldown. Replay retains its identity/budget behavior and uses the same eligibility checks. Restart forgets health and starts every endpoint CLOSED while preserving the inherited-lease startup barrier. In-memory ownership fits the single dispatcher and keeps the extension compact; persistent/distributed circuit breaking is out of scope. Local draining cannot prove that remote handlers have stopped after a timeout or restart.
 
 ## Claim transaction
 
@@ -136,7 +169,7 @@ A late 2xx means the receiver may have accepted the operation while the sender r
 
 ## Compatibility, verification and limits
 
-Phases 2/3 needed no sender SQL migration. This extension requires the one-time `sql/migrate_subscriptions.sql` on pre-subscription databases, with services stopped: BEGIN, acquire the admission guard, create the constrained table, backfill every existing endpoint with `*`, install the immutable trigger, COMMIT. DDL and backfill roll back together on failure; no existing rows are rewritten. Rerun `receiver-init` afterward for runtime SELECT/INSERT grants. Fresh `sender.sql` already includes the table and trigger. README provides the exact commands. Do not rerun bootstrap against initialized data, reset volumes, modify existing bindings or rewrite old deadlines. The Compose project/image names stay `webhook-phase1` to retain existing data and configuration. Stored events/receipts, tenant auth, raw-body validation and admission guard semantics are preserved.
+Phases 2/3 and circuit breaking need no sender SQL migration. The subscription extension requires the one-time `sql/migrate_subscriptions.sql` on pre-subscription databases, with services stopped: BEGIN, acquire the admission guard, create the constrained table, backfill every existing endpoint with `*`, install the immutable trigger, COMMIT. DDL and backfill roll back together on failure; no existing rows are rewritten. Rerun `receiver-init` afterward for runtime SELECT/INSERT grants. Fresh `sender.sql` already includes the table and trigger. README provides the exact commands. Do not rerun bootstrap against initialized data, reset volumes, modify existing bindings or rewrite old deadlines. The Compose project/image names stay `webhook-phase1` to retain existing data and configuration. Stored events/receipts, tenant auth, raw-body validation and admission guard semantics are preserved.
 
 The database keeps fsync, synchronous_commit, full_page_writes, data checksums and persistent volumes. A 202 means its transaction committed. Tests use the separate test-db server and a per-run random disposable database. Queue tests use real PostgreSQL sessions, locks and injected transactional failures; scheduler tests combine real DB state with bounded slow fake calls. Unit tests cover deterministic policy/clock/signing and HTTP failures; a real loopback HTTP test and Compose fresh-event demonstration cover actual sockets and signature verification. The lost-COMMIT-acknowledgement test deliberately commits then raises, so it covers the uncertain outcome without dropping the live database network.
 
