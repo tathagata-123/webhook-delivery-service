@@ -1,4 +1,4 @@
-"""Add private runtime credentials without changing any existing Phase 1/2 fixture."""
+"""Add private runtime credentials without changing the existing local fixture."""
 import json
 import secrets
 from pathlib import Path
@@ -28,7 +28,7 @@ def main():
     write_private(root / 'receiver.json', json.dumps({'routes': routes,
                   'control_token': values['RECEIVER_CONTROL_TOKEN']}, indent=2) + '\n')
     write_private(root / 'signing.json', json.dumps(signing, indent=2) + '\n')
-    print('Phase 3 runtime files ready; existing credentials and bindings unchanged.')
+    print('Runtime files ready; existing credentials and bindings unchanged.')
 
 
 if __name__ == '__main__':

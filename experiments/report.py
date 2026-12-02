@@ -154,7 +154,8 @@ def save_trial(lab, extra):
         fields=sorted({k for r in offers for k in r})
         with gzip.open(lab.output/(lab.name+'-offers.csv.gz'),'wt') as stream:
             writer=csv.DictWriter(stream,fieldnames=fields)
-            writer.writeheader(); writer.writerows(offers)
+            writer.writeheader()
+            writer.writerows(offers)
         if 'stages' in record:
             record['stage_rates']={}
             for stage,rate,duration in record['stages']:
@@ -170,7 +171,8 @@ def save_trial(lab, extra):
                     'missed':sum(r['status']==0 for r in obs),'max_offer_lateness_s':max(r['offer_lateness_s'] for r in obs)}
     with gzip.open(lab.output/(lab.name+'.csv.gz'),'wt') as stream:
         writer=csv.DictWriter(stream,fieldnames=list(raw[0]) if raw else [])
-        writer.writeheader(); writer.writerows(raw)
+        writer.writeheader()
+        writer.writerows(raw)
     (lab.output/(lab.name+'.json')).write_text(json.dumps(record,default=str,indent=2)+'\n')
     print(json.dumps({'completed':lab.name,'tenants':tenants,'peak_workers':record['peak_workers']},default=str),flush=True)
     return record

@@ -1,8 +1,8 @@
 # Reliable multi-tenant webhook delivery
 
-A backend project that accepts events durably, routes them to subscribed destinations, and delivers signed HTTP requests despite transient failures and dispatcher crashes. PostgreSQL stores both the accepted event and its delivery queue. One dispatcher schedules a bounded HTTP worker pool; an independent receiver simulator demonstrates transactional deduplication and controlled failures.
+A webhook service that accepts events durably, routes them to subscribed destinations, and retries signed HTTP deliveries after transient failures or dispatcher crashes. PostgreSQL stores events and the delivery queue. One dispatcher schedules a bounded HTTP worker pool; a separate receiver demonstrates transactional deduplication and controlled failures.
 
-Built with **Python 3.12, FastAPI, PostgreSQL 17, psycopg, HTTPX, pytest and Docker Compose**. No message broker, frontend or ORM.
+Built with Python 3.12, FastAPI, PostgreSQL 17, psycopg, HTTPX, pytest and Docker Compose. No message broker or ORM.
 
 ## Architecture
 
@@ -46,7 +46,7 @@ stateDiagram-v2
     dead --> ready: authorized manual replay
 ```
 
-`available_at` schedules retries. Each committed claim consumes a claim budget and increments a lifetime generation. Only a matching generation with an unexpired lease can settle. A run deadline limits new starts; it does not revoke a valid lease or discard its success. Replay keeps the delivery ID, endpoint and payload, increments the run, resets that run's claim count and grants a new deadline. Duplicate HTTP requests remain possible.
+`available_at` schedules retries. Each committed claim consumes a claim budget and increments a lifetime generation; settlement requires that generation and an unexpired lease. A run deadline limits new starts without discarding success under a valid lease. Replay preserves the delivery identity and payload while resetting the run's budget and deadline. Duplicate HTTP requests remain possible.
 
 ## Database design
 
@@ -75,7 +75,6 @@ dc up -d --wait db
 dc run --rm bootstrap       # Fresh EMPTY sender database only; refuses initialized state.
 dc run --rm receiver-init   # Additive role/receiver initialization; safe to repeat.
 dc up -d --wait api receiver dispatcher
-dc run --rm tests
 dc ps
 ```
 
@@ -94,12 +93,9 @@ dc up -d --wait api receiver dispatcher
 
 Fresh databases already contain subscriptions. Reapplying the migration fails without changing data. Keep services stopped if migration fails. Do not delete an existing volume to upgrade it.
 
-Individual process commands, already wired into Compose, are:
+Read the current queue summary with:
 
 ```sh
-dc up -d --wait api          # uvicorn app.api:create_app --factory
-dc up -d --wait receiver     # uvicorn receiver.app:create_app --factory
-dc up -d dispatcher         # python -m app.dispatcher
 dc exec -T api python -m app.metrics
 ```
 
@@ -123,9 +119,15 @@ CIRCUIT_BREAKER_COOLDOWN_SECONDS=2 SCHEDULING_POLICY=fair dc up -d dispatcher
 
 Tenant quotas are persisted: editing fixture JSON does not modify installed tenants. HTTP connect/read/write/pool timeouts are 2/5/5/1 seconds. API payloads are bounded at 65,536 bytes, with a five-second body-read timeout. See [DESIGN.md](DESIGN.md) for transaction and failure semantics.
 
-## Five-minute demonstration
+## Tests and demonstrations
 
-This command creates a separate random Compose project with no host ports, runs the suite and existing subscription/circuit demonstrations, and removes only its own databases and volume. It needs no prior local setup; image download/build time is additional.
+After local setup, run the full suite against a separate PostgreSQL test server and volume:
+
+```sh
+dc run --rm tests
+```
+
+For a self-contained check, the verification runner creates a separate random Compose project with no host ports, runs the full suite plus the subscription and circuit demonstrations, then removes its databases and volume. No prior setup is needed.
 
 ```sh
 python3 experiments/run.py --experiment verification --output experiments/results/my-demo
@@ -133,7 +135,7 @@ cat experiments/results/my-demo/subscriptions.txt
 cat experiments/results/my-demo/circuits-demo.txt
 ```
 
-The subscription demonstration registers the following destinations, publishes each event twice, and checks stable receipts and actual SQL destination rows:
+The subscription demonstration publishes each event twice and verifies stable receipts and SQL destination rows:
 
 | Event | Destinations |
 |---|---|
@@ -142,7 +144,9 @@ The subscription demonstration registers the following destinations, publishes e
 | `order.cancelled` | backup, audit |
 | `customer.updated` | audit |
 
-Primary subscribes to `order.created` and `payment.completed`; backup to `order.created` and `order.cancelled`; audit to `*`. The circuit demonstration prints ready/leased/succeeded snapshots, injects retryable 503s, shows healthy tenant progress during OPEN, restores the receiver, observes one probe and drains all 12 deliveries.
+Primary subscribes to `order.created` and `payment.completed`; backup to `order.created` and `order.cancelled`; audit to `*`. The circuit demonstration injects 503s, verifies healthy tenant progress during OPEN, restores the receiver, observes one probe and drains all 12 deliveries.
+
+## API usage
 
 For manual exploration on a fresh local installation:
 
@@ -203,4 +207,4 @@ See [individual trials, median/range and stage rates](experiments/results/benchm
 - History and receiver deduplication records are retained without a production retention mechanism. Cleanup would need to account for replay age and late in-flight requests.
 - Measurements are from a local Docker environment, not a production deployment or throughput guarantee.
 
-[DESIGN.md](DESIGN.md) includes invariants and a concise code-reading guide. [The audit](experiments/AUDIT.md) maps correctness claims to executed checks.
+[DESIGN.md](DESIGN.md) explains transaction protocols and invariants. [The audit](experiments/AUDIT.md) maps correctness claims to executed checks.

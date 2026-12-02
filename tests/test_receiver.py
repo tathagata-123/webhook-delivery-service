@@ -7,7 +7,7 @@ from pathlib import Path
 from threading import Barrier, Thread
 from time import monotonic, sleep, time
 from types import SimpleNamespace
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import httpx
 import psycopg
@@ -17,13 +17,12 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from psycopg.rows import dict_row
 
-from app.policy import http_outcome
 from app.queue_store import claim_one, settle
 from app.signing import signed_headers
 from app.worker import send_once
 from receiver.app import create_app
 from tests.test_intake import RAW
-from tests.test_phase3 import replay
+from tests.test_scheduling_replay import replay
 from tests.test_queue import accept, delivery
 
 

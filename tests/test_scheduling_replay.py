@@ -20,7 +20,7 @@ def replay(service, id, run=1, tenant='alpha', client=None, **body):
     h = headers(service, tenant)
     h['X-Operator-Token'] = service.secrets['operator_token']
     return (client or service.client).post('/v1/deliveries/' + str(id) + '/replay', headers=h,
-        json={'expected_run': run, 'reason': 'Phase 3 test', **body})
+        json={'expected_run': run, 'reason': 'replay test', **body})
 
 
 def dead(service, tenant='alpha'):
@@ -37,10 +37,9 @@ class HeldExecutor:
 
 @pytest.mark.parametrize('policy', ['fifo', 'fair'])
 def test_deterministic_trace_and_idle_wrap(service, policy):
-    ids = []
     for tenant in ('alpha', 'beta'):
         for i in range(2):
-            ids.append(accept(service, key=str(i), tenant=tenant))
+            accept(service, key=str(i), tenant=tenant)
     settings = replace(service.settings, scheduling_policy=policy, workers=1,
                        tenants=service.settings.tenants + ({'id': str(UUID(int=0))},))
     d = Dispatcher(service.conn, settings, HeldExecutor(), None, Event())

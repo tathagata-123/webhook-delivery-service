@@ -77,7 +77,7 @@ def test_health_docs_and_pagination_bounds(service):
 def test_attempt_and_replay_cursor_pages(service):
     register(service)
     delivery = send(service).json()['deliveries'][0]['delivery_id']
-    # Audit fixtures only: Phase 1 contains no claim/replay implementation.
+    # Seed history directly so pagination is independent of delivery timing.
     for n in range(1, 4):
         service.conn.execute('''
             INSERT INTO attempts (delivery_id, generation, run, claim_number, claimed_at, lease_until)

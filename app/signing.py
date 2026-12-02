@@ -1,4 +1,4 @@
-"""Versioned HMAC over the exact stored bytes, using Python's standard library."""
+"""Versioned HMAC over the exact stored bytes."""
 import hashlib
 import hmac
 

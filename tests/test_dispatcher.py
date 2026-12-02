@@ -13,7 +13,7 @@ from app.dispatcher import Dispatcher, open_scheduler
 from app.policy import Outcome, http_outcome
 from tests.test_circuit_breaker import Clock
 from tests.test_intake import register, send
-from tests.test_phase3 import HeldExecutor, replay
+from tests.test_scheduling_replay import HeldExecutor, replay
 from tests.test_queue import accept, delivery, expire
 
 

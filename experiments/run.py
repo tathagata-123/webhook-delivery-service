@@ -37,7 +37,7 @@ def host(args):
     try:
         command(dc + ['build', 'lab'], env=env, timeout=300)
         command(dc + ['up', '-d', '--wait', 'db'], env=env)
-        forwarded = [a for a in sys.argv[1:]]
+        forwarded = sys.argv[1:]
         command(dc + ['run', '--rm', '--use-aliases', 'lab', 'python', '-m', 'experiments.run', '--inside',
                       *forwarded], env=env, timeout=args.timeout)
     finally:
@@ -127,7 +127,10 @@ class Lab:
     def stop(self, name, kill=False):
         process = self.processes.pop(name, None)
         if process is not None:
-            process.kill() if kill else process.terminate()
+            if kill:
+                process.kill()
+            else:
+                process.terminate()
             try:
                 process.wait(timeout=12)
             except subprocess.TimeoutExpired:
@@ -447,7 +450,10 @@ def main():
     if not (1<=args.trials<=10 and 1<=args.healthy<=10000 and 1<=args.noisy<=20000
             and 1<=args.stage_seconds<=60 and 3<=args.outage_seconds<=30 and 1<=args.trial_timeout<=600 and 30<=args.timeout<=7200):
         parser.error('Workload outside finite supported bounds')
-    inside(args) if args.inside else host(args)
+    if args.inside:
+        inside(args)
+    else:
+        host(args)
 
 
 if __name__=='__main__':

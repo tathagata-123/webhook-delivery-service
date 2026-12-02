@@ -11,7 +11,7 @@ def health(outcome: Outcome):
     """Responsiveness is separate from retry eligibility or delivery success."""
     if outcome.status is not None and 100 <= outcome.status <= 599:
         if outcome.kind == 'transient':
-            return 'failure'  # Existing policy: 408, 429, 5xx.
+            return 'failure'  # HTTP 408, 429, 5xx.
         if outcome.kind in ('success', 'terminal'):
             return 'healthy'  # Includes terminal HTTP 400 and redirects.
     if outcome.category in ('connection_error', 'connection_interrupted', 'timeout'):

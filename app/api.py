@@ -1,4 +1,4 @@
-"""Small async body-reading boundary; all database operations run in worker threads."""
+"""Read request bodies asynchronously; run database operations in worker threads."""
 import hashlib
 import hmac
 import json

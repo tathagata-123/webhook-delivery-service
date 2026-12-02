@@ -3,7 +3,7 @@ from uuid import uuid4
 import psycopg
 import pytest
 
-from tests.test_intake import headers, register, send
+from tests.test_intake import register, send
 
 
 def test_durable_postgres_and_transaction_settings(service):

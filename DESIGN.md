@@ -1,6 +1,6 @@
-# Delivery protocol and code-reading guide
+# Delivery architecture and protocols
 
-The service deliberately uses one active scheduler, direct SQL and short transactions. PostgreSQL is the source of truth for accepted work; process memory owns only physical HTTP concurrency, the fairness cursor and endpoint health. The receiver is a separate cooperating application.
+The service uses one active scheduler, direct SQL and short transactions. PostgreSQL is the source of truth for accepted work; process memory owns physical HTTP concurrency, the fairness cursor and endpoint health. The receiver is a separate cooperating application.
 
 ## Module responsibilities
 
@@ -22,7 +22,7 @@ The service deliberately uses one active scheduler, direct SQL and short transac
 | `scripts/` | fixtures, bootstrap, receiver initialization, demonstrations | Reproducible provisioning and focused end-to-end examples |
 | `experiments/` | `run.py`, `workload.py`, `report.py` | Disposable environments, bounded workloads and measured evidence |
 
-## One event through ingestion
+## Event ingestion and subscriptions
 
 1. `AdmissionLimit` immediately rejects excess concurrent API requests. Authentication maps a hashed bearer token to a provisioned tenant; request fields never select the tenant. Foreign and unknown UUIDs produce the same 404.
 2. `read_object` validates JSON content type and reads at most 65,536 bytes within a finite body timeout, including chunked or understated-length bodies. It preserves the raw bytes; JSON formatting is significant for idempotency/signatures.
@@ -70,7 +70,7 @@ Settlement locks the row and requires `state=leased`, the same generation, and `
 
 The bounded sweeper discovers expired leases or exhausted/overdue ready work, then rechecks each under a row lock. Expiry is a transient `lease_expired` outcome, subject to the same retry budget/deadline. Recovery preserves logical delivery identity and any later claim increments generation. The original worker's late result cannot settle after expiry or after a newer claim.
 
-The crash experiment kills only the dispatcher after a receiver gate proves a committed lease and receiver effect. PostgreSQL and receiver continue running. Lease recovery and a duplicate request lead to success with one effect. Separate real-PostgreSQL tests explicitly claim generation 1, recover, claim generation 2, reject generation 1 settlement and verify generation 2 remains unchanged. Pre-send crash coverage verifies a committed but unsent final claim can correctly exhaust its run.
+The crash experiment kills the dispatcher after the receiver commits an effect; PostgreSQL and the receiver continue running. Recovery produces a duplicate request and one committed effect. Separate PostgreSQL tests verify stale-result fencing after a newer generation is claimed, and budget exhaustion when a crash leaves a final claim unsent.
 
 ## Retry policy, deadlines and replay
 
@@ -94,7 +94,7 @@ Only accepted, committed settlements provide health evidence. Retryable HTTP res
 
 OPEN filters the endpoint from claims without changing delivery timestamps, budgets or identity. When cooldown expires, every old local future must also drain before a probe is permitted. The scheduler changes to HALF_OPEN only after successful submission and recomputes blocking before the next slot; HALF_OPEN permits no additional claim. Probe exceptions, neutral results and rejected stale settlements reopen for a full cooldown. A submission failure leaves OPEN and stops dispatch. A database settlement error is fatal before circuit state changes.
 
-State is process-local and resets on restart. Deadlines still expire during OPEN; manual replay is not an escape hatch. Fewer failed calls can free worker capacity, but cooldown can delay recovery and increase unhealthy-delivery latency. See measured paired results rather than assuming every workload benefits.
+State resets on restart. Deadlines still expire during OPEN, and replayed work remains subject to the circuit. Fewer failed calls can free worker capacity, but cooldown can delay recovery and increase unhealthy-delivery latency.
 
 ## Receiver deduplication and faults
 
@@ -102,22 +102,12 @@ HMAC covers `v1.timestamp.endpoint_id.delivery_id.` followed by exact raw payloa
 
 The receiver first commits verified arrival evidence independently, then inserts `(endpoint_id,delivery_id)` into its inbox and increments business effects only if that insert is new, in the same transaction. Concurrent duplicates contend on the unique key. Rollback removes both the inbox insert and mutation. A lost response after commit can trigger another HTTP request; the duplicate returns success without repeating the local effect.
 
-Fault controls require `LOCAL_DEMO=1`, `RECEIVER_FAULTS=1` and a separate control token. `statuses` holds at most 32 pre-business errors; `slow_headers` delays both error and success headers; `commit_delay` is a one-shot delay after committing; `rollback_once` rolls back a new effect; `gate_once` waits after commit for external release, at most 30 seconds. Faults are consumed under a short row lock and waits hold no connection. Phase 4 corrected scripted errors previously bypassing `slow_headers`, with a real HTTP timeout regression test.
+Fault controls require `LOCAL_DEMO=1`, `RECEIVER_FAULTS=1` and a separate control token. `statuses` holds at most 32 pre-business errors; `slow_headers` delays both error and success headers; `commit_delay` is a one-shot delay after committing; `rollback_once` rolls back a new effect; `gate_once` waits after commit for external release, at most 30 seconds. Faults are consumed under a short row lock and waits hold no connection.
 
 Retained inbox keys protect local effects, not arbitrary external side effects. History/inbox cleanup is intentionally absent. Any future retention policy would have to cover replay age plus late remote requests; sender lease expiry does not cancel remote work.
 
 ## Audit and measurement boundaries
 
-[Audit evidence](experiments/AUDIT.md) maps invariants to tests. [Experiment methodology](experiments/README.md) defines cohorts, metrics and reproduction. No new product functionality or infrastructure was added for Phase 4. The runner wraps the existing dispatcher only to seed jitter, release preloaded work and observe outbound calls; scheduling and SQL paths are unchanged.
+[Audit evidence](experiments/AUDIT.md) maps invariants to tests. [Experiment methodology](experiments/README.md) defines cohorts, metrics and reproduction. The runner wraps the dispatcher to seed jitter, release preloaded work and observe outbound calls; scheduling and SQL paths are unchanged.
 
 The accepted trade-offs are single-dispatcher operation, serialized admission, PostgreSQL queue scans, no ordering promise, finite retries/deadlines, trusted aliases, immutable subscriptions and process-local circuits. HTTP phase timeouts cannot enforce a total duration against a trickling server. The public demo is not a production security or deployment recipe.
-
-## Recommended code-reading order
-
-1. Read `sql/sender.sql`, then `Settings`/`load_settings` to understand persistent identity, queue state and trusted configuration.
-2. Follow `app.api.create_app` → `authenticate`/`read_object` → `intake.publish` → `admission` → `queue_store.receipt` for one accepted event. Read `register_endpoint` alongside subscription SQL.
-3. Follow `dispatcher.open_scheduler` → `Dispatcher.step`/`claim_next` → `queue_store.claim_one` to see a durable claim become a physical worker future.
-4. Read `worker.send_once` → `signing.signed_headers` → `receiver.verify`/`receive` for the HTTP boundary and receiver transaction.
-5. Return through `policy.http_outcome`/`decision` → `queue_store.settle`/`finish_locked`; then read `sweep` for a crash and late result.
-6. Read `CircuitBreaker` and `intake.replay`, then `delivery_status` to connect failures, recovery, operator commands and audit history.
-7. Read `tests/test_queue.py`, `test_dispatcher.py`, `test_intake.py`, `test_subscriptions.py` and `test_receiver.py`; finish with `experiments/run.py` and the raw measurements. Use the scenarios to explain the invariants in your own words.

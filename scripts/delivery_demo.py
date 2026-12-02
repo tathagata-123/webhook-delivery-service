@@ -75,7 +75,7 @@ def main():
             assert repeated.status_code == 202 and repeated.json() == receipt
             stored = conn.execute('SELECT raw_payload FROM events WHERE id = %s', (receipt['event_id'],)).fetchone()
             assert stored['raw_payload'] == raw
-    print('Phase 2 demo passed: fresh 202, ready -> leased -> succeeded, signed HTTP 204, durable attempts, stable receipt.')
+    print('Delivery demo passed: fresh 202, ready -> leased -> succeeded, signed HTTP 204, durable attempts, stable receipt.')
 
 
 if __name__ == '__main__':

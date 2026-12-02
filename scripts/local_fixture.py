@@ -40,7 +40,7 @@ def main():
             config['bindings'].append({'tenant_id': tenant_id, 'alias': alias,
                                       'id': str(uuid5(NAMESPACE_URL, 'webhook-local/' + name + '/' + alias)),
                                       'url': f'http://receiver:9000/{name}/{alias}', 'secret_ref': ref})
-    # Preserve provisioned Phase 1/2 quotas when repeating initialization.
+    # Repeated initialization must preserve provisioned quotas.
     if (root / 'config.json').exists():
         previous = json.loads((root / 'config.json').read_text())
         by_id = {t['id']: t for t in previous['tenants']}

@@ -93,7 +93,7 @@ def main():
                     assert row['state'] == 'dead' and row['generation'] == 1
                     h = {**auth('alpha'), 'X-Operator-Token': secrets['operator_token']}
                     path = '/v1/deliveries/' + lost + '/replay'
-                    body = {'expected_run': 1, 'reason': 'Phase 3 lost reply demonstration'}
+                    body = {'expected_run': 1, 'reason': 'Lost reply demonstration'}
                     command = api.post(path, headers=h, json=body)
                     assert command.status_code == 202
                     after = drive([lost])[0]
@@ -115,7 +115,7 @@ def main():
                     dispatcher.run()
                     for endpoint in activated:
                         fault(endpoint['id'])
-    print('Phase 3 demo passed: two tenants, bounded fair starts, actual HTTP, stable replay ID and one effect per key.')
+    print('Fairness and replay demo passed: two tenants, bounded fair starts, actual HTTP, stable replay ID and one effect per key.')
 
 
 if __name__ == '__main__':
