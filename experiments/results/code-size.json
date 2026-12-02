@@ -1,0 +1,9 @@
+{
+  "method": "Physical nonblank non-comment Python/SQL lines, excluding standalone module/class/function docstrings; SQL includes DDL/PLpgSQL. No generated data, dependencies, caches, docs, YAML or Dockerfile.",
+  "application": 1253,
+  "experiments": 739,
+  "tests": 2002,
+  "provisioning_and_demos": 672,
+  "sql": 157,
+  "total_handwritten_executable": 4823
+}

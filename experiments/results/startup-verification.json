@@ -1,0 +1,19 @@
+{
+  "checks": [
+    "fresh local and phase3 fixture generation",
+    "fresh sender bootstrap and repeat refusal",
+    "receiver and restricted role initialization, repeated safely",
+    "documented Compose API/receiver/dispatcher startup",
+    "README endpoint registration, publishing and status HTTP requests",
+    "metrics command and enabled fair/circuit dispatcher startup",
+    "full tests through original Compose service",
+    "documented psql subscription migration and original receipt preservation"
+  ],
+  "isolation": "Temporary repository copy, random Compose project, ephemeral loopback port, exclusive volumes; no installed state changed.",
+  "tests": {
+    "passed": 252,
+    "failed": 0,
+    "skipped": 0,
+    "seconds": 17.31
+  }
+}

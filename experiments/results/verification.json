@@ -1,0 +1,20 @@
+{
+  "raw_rows_independently_reconciled": {
+    "benchmark": 40483,
+    "quick": 3642
+  },
+  "checks": [
+    "counts and unique delivery identities",
+    "success/dead/unresolved counts",
+    "claims and outbound calls",
+    "receiver observations",
+    "nearest-rank p50/p95/p99 of latency and both wait definitions",
+    "offer response/rejection counts",
+    "documentation local links"
+  ],
+  "tests": {
+    "passed": 252,
+    "failed": 0,
+    "skipped": 0
+  }
+}

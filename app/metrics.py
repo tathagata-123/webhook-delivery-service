@@ -1,11 +1,17 @@
 """Bounded JSON events and a read-only database summary; no in-memory time series."""
 import json
 from datetime import datetime, timezone
+from threading import Lock
+
+
+_output_lock = Lock()
 
 
 def emit(event, **fields):
-    print(json.dumps({'at': datetime.now(timezone.utc).isoformat(), 'event': event,
-                      **fields}, default=str), flush=True)
+    # print writes the record and newline separately. Receiver threads must not interleave them.
+    with _output_lock:
+        print(json.dumps({'at': datetime.now(timezone.utc).isoformat(), 'event': event,
+                          **fields}, default=str), flush=True)
 
 
 def summary(conn, settings):

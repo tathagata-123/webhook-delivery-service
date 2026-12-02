@@ -61,8 +61,12 @@ def test_expiry_reclaim_and_stale_generation(service):
     assert sweep(service.conn, service.settings, lambda *_: 0) == 1
     new = claim_one(service.conn, service.settings)
     assert new.generation == 2 and new.claim_number == 2
+    newer_state = delivery(service, id)
+    newer_attempt = service.conn.execute('SELECT * FROM attempts WHERE generation = 2').fetchone()
     assert not settle(service.conn, old, http_outcome(204), service.settings)
-    assert delivery(service, id)['state'] == 'leased'
+    assert delivery(service, id) == newer_state
+    assert service.conn.execute('SELECT * FROM attempts WHERE generation = 2').fetchone() == newer_attempt
+    assert newer_state['state'] == 'leased'
     attempts = service.conn.execute('SELECT * FROM attempts ORDER BY generation').fetchall()
     assert attempts[0]['outcome'] == 'lease_expired' and attempts[0]['finished_at'] is not None
     assert attempts[1]['finished_at'] is None

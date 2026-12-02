@@ -1,0 +1,735 @@
+{
+  "name": "scheduling-2-fifo",
+  "mode": "quick",
+  "release_at": "2026-12-02T00:03:11.151672+00:00",
+  "config": {
+    "WORKERS": "8",
+    "TENANT_CONCURRENCY": "8",
+    "ENDPOINT_CONCURRENCY": "8",
+    "GLOBAL_CAP": "100000",
+    "DELIVERY_LIFETIME": "300",
+    "MAX_CLAIMS": "100",
+    "LEASE_SECONDS": "15",
+    "RETRY_BASE": "0.1",
+    "RETRY_CAP": "1",
+    "POLL_INTERVAL": "0.01",
+    "SCHEDULING_POLICY": "fifo",
+    "CIRCUIT_BREAKER_ENABLED": "false",
+    "CIRCUIT_BREAKER_FAILURE_THRESHOLD": "3",
+    "CIRCUIT_BREAKER_COOLDOWN_SECONDS": "2",
+    "seed": 20261204,
+    "python": "3.12.12",
+    "payload_bytes": 256,
+    "fanout": 1,
+    "tenant_quotas": [
+      {
+        "name": "alpha",
+        "token_rate": "100000",
+        "token_burst": "100000",
+        "backlog_cap": 100000,
+        "endpoint_cap": 8
+      },
+      {
+        "name": "beta",
+        "token_rate": "100000",
+        "token_burst": "100000",
+        "backlog_cap": 100000,
+        "endpoint_cap": 8
+      }
+    ],
+    "postgres": "PostgreSQL 17.7 (Debian 17.7-3.pgdg12+1) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
+    "durability": {
+      "fsync": "on",
+      "synchronous_commit": "on",
+      "full_page_writes": "on",
+      "data_checksums": "on"
+    }
+  },
+  "tenants": {
+    "alpha": {
+      "accepted_events": 180,
+      "deliveries": 180,
+      "succeeded": 180,
+      "dead": 0,
+      "unresolved": 0,
+      "latency_s": {
+        "p50": 2.023991,
+        "p95": 2.511226,
+        "p99": 2.568041
+      },
+      "first_claim_s": {
+        "p50": 1.957627,
+        "p95": 2.445189,
+        "p99": 2.496633
+      },
+      "release_wait_s": {
+        "p50": 0.7773120403289795,
+        "p95": 1.4934031963348389,
+        "p99": 1.5611960887908936
+      },
+      "throughput_s": 110.1337082575622,
+      "measurement_seconds": 1.6343770027160645,
+      "claims": 180,
+      "receiver_requests": 180,
+      "outbound_calls": 180,
+      "peak_outbound_workers": 8,
+      "claim_amplification": 1.0,
+      "request_amplification": 1.0,
+      "oldest_due_s": 2.489075,
+      "peak_backlog": 180
+    },
+    "beta": {
+      "accepted_events": 60,
+      "deliveries": 60,
+      "succeeded": 60,
+      "dead": 0,
+      "unresolved": 0,
+      "latency_s": {
+        "p50": 2.520692,
+        "p95": 2.528214,
+        "p99": 2.530922
+      },
+      "first_claim_s": {
+        "p50": 2.508565,
+        "p95": 2.513349,
+        "p99": 2.514711
+      },
+      "release_wait_s": {
+        "p50": 1.643991231918335,
+        "p95": 1.714365005493164,
+        "p99": 1.7224400043487549
+      },
+      "throughput_s": 34.640051204757086,
+      "measurement_seconds": 1.7320990562438965,
+      "claims": 60,
+      "receiver_requests": 60,
+      "outbound_calls": 60,
+      "peak_outbound_workers": 6,
+      "claim_amplification": 1.0,
+      "request_amplification": 1.0,
+      "oldest_due_s": 2.513464,
+      "peak_backlog": 60
+    }
+  },
+  "peak_workers": 8,
+  "peak_global_backlog": 240,
+  "receiver_inbox_total": 240,
+  "receiver_effects_total": "240",
+  "samples": [
+    {
+      "at": "2026-12-02T00:03:11.153710+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 180,
+          "leased": 0,
+          "succeeded": 0,
+          "oldest": "1.383933"
+        },
+        {
+          "name": "beta",
+          "outstanding": 60,
+          "leased": 0,
+          "succeeded": 0,
+          "oldest": "0.928438"
+        }
+      ],
+      "workers": 0
+    },
+    {
+      "at": "2026-12-02T00:03:11.256232+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 177,
+          "leased": 8,
+          "succeeded": 3,
+          "oldest": "1.450228"
+        },
+        {
+          "name": "beta",
+          "outstanding": 60,
+          "leased": 0,
+          "succeeded": 0,
+          "oldest": "1.030585"
+        }
+      ],
+      "workers": 8
+    },
+    {
+      "at": "2026-12-02T00:03:11.360105+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 164,
+          "leased": 8,
+          "succeeded": 16,
+          "oldest": "1.524409"
+        },
+        {
+          "name": "beta",
+          "outstanding": 60,
+          "leased": 0,
+          "succeeded": 0,
+          "oldest": "1.134374"
+        }
+      ],
+      "workers": 8
+    },
+    {
+      "at": "2026-12-02T00:03:11.462585+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 152,
+          "leased": 7,
+          "succeeded": 28,
+          "oldest": "1.603692"
+        },
+        {
+          "name": "beta",
+          "outstanding": 60,
+          "leased": 0,
+          "succeeded": 0,
+          "oldest": "1.236536"
+        }
+      ],
+      "workers": 7
+    },
+    {
+      "at": "2026-12-02T00:03:11.567977+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 140,
+          "leased": 8,
+          "succeeded": 40,
+          "oldest": "1.682432"
+        },
+        {
+          "name": "beta",
+          "outstanding": 60,
+          "leased": 0,
+          "succeeded": 0,
+          "oldest": "1.342269"
+        }
+      ],
+      "workers": 8
+    },
+    {
+      "at": "2026-12-02T00:03:11.670880+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 126,
+          "leased": 7,
+          "succeeded": 54,
+          "oldest": "1.757342"
+        },
+        {
+          "name": "beta",
+          "outstanding": 60,
+          "leased": 0,
+          "succeeded": 0,
+          "oldest": "1.444946"
+        }
+      ],
+      "workers": 7
+    },
+    {
+      "at": "2026-12-02T00:03:11.778840+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 116,
+          "leased": 8,
+          "succeeded": 64,
+          "oldest": "1.842062"
+        },
+        {
+          "name": "beta",
+          "outstanding": 60,
+          "leased": 0,
+          "succeeded": 0,
+          "oldest": "1.553068"
+        }
+      ],
+      "workers": 8
+    },
+    {
+      "at": "2026-12-02T00:03:11.882308+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 103,
+          "leased": 7,
+          "succeeded": 77,
+          "oldest": "1.920316"
+        },
+        {
+          "name": "beta",
+          "outstanding": 60,
+          "leased": 0,
+          "succeeded": 0,
+          "oldest": "1.656454"
+        }
+      ],
+      "workers": 7
+    },
+    {
+      "at": "2026-12-02T00:03:11.984038+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 92,
+          "leased": 8,
+          "succeeded": 88,
+          "oldest": "1.997235"
+        },
+        {
+          "name": "beta",
+          "outstanding": 60,
+          "leased": 0,
+          "succeeded": 0,
+          "oldest": "1.758346"
+        }
+      ],
+      "workers": 8
+    },
+    {
+      "at": "2026-12-02T00:03:12.085974+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 80,
+          "leased": 8,
+          "succeeded": 100,
+          "oldest": "2.074570"
+        },
+        {
+          "name": "beta",
+          "outstanding": 60,
+          "leased": 0,
+          "succeeded": 0,
+          "oldest": "1.860266"
+        }
+      ],
+      "workers": 8
+    },
+    {
+      "at": "2026-12-02T00:03:12.187887+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 68,
+          "leased": 8,
+          "succeeded": 112,
+          "oldest": "2.122973"
+        },
+        {
+          "name": "beta",
+          "outstanding": 60,
+          "leased": 0,
+          "succeeded": 0,
+          "oldest": "1.962141"
+        }
+      ],
+      "workers": 8
+    },
+    {
+      "at": "2026-12-02T00:03:12.290221+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 60,
+          "leased": 8,
+          "succeeded": 120,
+          "oldest": "2.191198"
+        },
+        {
+          "name": "beta",
+          "outstanding": 60,
+          "leased": 0,
+          "succeeded": 0,
+          "oldest": "2.064401"
+        }
+      ],
+      "workers": 8
+    },
+    {
+      "at": "2026-12-02T00:03:12.392852+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 44,
+          "leased": 8,
+          "succeeded": 136,
+          "oldest": "2.248973"
+        },
+        {
+          "name": "beta",
+          "outstanding": 60,
+          "leased": 0,
+          "succeeded": 0,
+          "oldest": "2.166923"
+        }
+      ],
+      "workers": 8
+    },
+    {
+      "at": "2026-12-02T00:03:12.494850+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 36,
+          "leased": 8,
+          "succeeded": 144,
+          "oldest": "2.334311"
+        },
+        {
+          "name": "beta",
+          "outstanding": 60,
+          "leased": 0,
+          "succeeded": 0,
+          "oldest": "2.269144"
+        }
+      ],
+      "workers": 8
+    },
+    {
+      "at": "2026-12-02T00:03:12.598124+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 20,
+          "leased": 8,
+          "succeeded": 160,
+          "oldest": "2.402282"
+        },
+        {
+          "name": "beta",
+          "outstanding": 60,
+          "leased": 0,
+          "succeeded": 0,
+          "oldest": "2.372243"
+        }
+      ],
+      "workers": 8
+    },
+    {
+      "at": "2026-12-02T00:03:12.701146+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 12,
+          "leased": 8,
+          "succeeded": 168,
+          "oldest": "2.489075"
+        },
+        {
+          "name": "beta",
+          "outstanding": 60,
+          "leased": 0,
+          "succeeded": 0,
+          "oldest": "2.475483"
+        }
+      ],
+      "workers": 8
+    },
+    {
+      "at": "2026-12-02T00:03:12.803920+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 0,
+          "leased": 0,
+          "succeeded": 180,
+          "oldest": "0"
+        },
+        {
+          "name": "beta",
+          "outstanding": 32,
+          "leased": 2,
+          "succeeded": 28,
+          "oldest": "2.513464"
+        }
+      ],
+      "workers": 3
+    },
+    {
+      "at": "2026-12-02T00:03:12.907274+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 0,
+          "leased": 0,
+          "succeeded": 180,
+          "oldest": "0"
+        },
+        {
+          "name": "beta",
+          "outstanding": 0,
+          "leased": 0,
+          "succeeded": 60,
+          "oldest": "0"
+        }
+      ],
+      "workers": 0
+    }
+  ],
+  "trial": 2,
+  "policy": "fifo",
+  "receiver_delays_s": {
+    "alpha": 0.06,
+    "beta": 0.005
+  },
+  "query_plan": [
+    {
+      "Plan": {
+        "Node Type": "Limit",
+        "Parallel Aware": false,
+        "Async Capable": false,
+        "Startup Cost": 0.58,
+        "Total Cost": 4.4,
+        "Plan Rows": 1,
+        "Plan Width": 276,
+        "Actual Startup Time": 0.031,
+        "Actual Total Time": 0.032,
+        "Actual Rows": 1,
+        "Actual Loops": 1,
+        "Shared Hit Blocks": 8,
+        "Shared Read Blocks": 0,
+        "Shared Dirtied Blocks": 0,
+        "Shared Written Blocks": 0,
+        "Local Hit Blocks": 0,
+        "Local Read Blocks": 0,
+        "Local Dirtied Blocks": 0,
+        "Local Written Blocks": 0,
+        "Temp Read Blocks": 0,
+        "Temp Written Blocks": 0,
+        "Plans": [
+          {
+            "Node Type": "LockRows",
+            "Parent Relationship": "Outer",
+            "Parallel Aware": false,
+            "Async Capable": false,
+            "Startup Cost": 0.58,
+            "Total Cost": 103.87,
+            "Plan Rows": 27,
+            "Plan Width": 276,
+            "Actual Startup Time": 0.03,
+            "Actual Total Time": 0.031,
+            "Actual Rows": 1,
+            "Actual Loops": 1,
+            "Shared Hit Blocks": 8,
+            "Shared Read Blocks": 0,
+            "Shared Dirtied Blocks": 0,
+            "Shared Written Blocks": 0,
+            "Local Hit Blocks": 0,
+            "Local Read Blocks": 0,
+            "Local Dirtied Blocks": 0,
+            "Local Written Blocks": 0,
+            "Temp Read Blocks": 0,
+            "Temp Written Blocks": 0,
+            "Plans": [
+              {
+                "Node Type": "Nested Loop",
+                "Parent Relationship": "Outer",
+                "Parallel Aware": false,
+                "Async Capable": false,
+                "Join Type": "Inner",
+                "Startup Cost": 0.58,
+                "Total Cost": 103.6,
+                "Plan Rows": 27,
+                "Plan Width": 276,
+                "Actual Startup Time": 0.029,
+                "Actual Total Time": 0.029,
+                "Actual Rows": 1,
+                "Actual Loops": 1,
+                "Inner Unique": true,
+                "Shared Hit Blocks": 7,
+                "Shared Read Blocks": 0,
+                "Shared Dirtied Blocks": 0,
+                "Shared Written Blocks": 0,
+                "Local Hit Blocks": 0,
+                "Local Read Blocks": 0,
+                "Local Dirtied Blocks": 0,
+                "Local Written Blocks": 0,
+                "Temp Read Blocks": 0,
+                "Temp Written Blocks": 0,
+                "Plans": [
+                  {
+                    "Node Type": "Nested Loop",
+                    "Parent Relationship": "Outer",
+                    "Parallel Aware": false,
+                    "Async Capable": false,
+                    "Join Type": "Inner",
+                    "Startup Cost": 0.42,
+                    "Total Cost": 97.25,
+                    "Plan Rows": 27,
+                    "Plan Width": 206,
+                    "Actual Startup Time": 0.02,
+                    "Actual Total Time": 0.021,
+                    "Actual Rows": 1,
+                    "Actual Loops": 1,
+                    "Inner Unique": true,
+                    "Shared Hit Blocks": 5,
+                    "Shared Read Blocks": 0,
+                    "Shared Dirtied Blocks": 0,
+                    "Shared Written Blocks": 0,
+                    "Local Hit Blocks": 0,
+                    "Local Read Blocks": 0,
+                    "Local Dirtied Blocks": 0,
+                    "Local Written Blocks": 0,
+                    "Temp Read Blocks": 0,
+                    "Temp Written Blocks": 0,
+                    "Plans": [
+                      {
+                        "Node Type": "Index Scan",
+                        "Parent Relationship": "Outer",
+                        "Parallel Aware": false,
+                        "Async Capable": false,
+                        "Scan Direction": "Forward",
+                        "Index Name": "ready_global",
+                        "Relation Name": "deliveries",
+                        "Alias": "d",
+                        "Startup Cost": 0.27,
+                        "Total Cost": 36.72,
+                        "Plan Rows": 27,
+                        "Plan Width": 168,
+                        "Actual Startup Time": 0.012,
+                        "Actual Total Time": 0.012,
+                        "Actual Rows": 1,
+                        "Actual Loops": 1,
+                        "Filter": "((tenant_id <> ALL ('{}'::uuid[])) AND (endpoint_id <> ALL ('{}'::uuid[])) AND (id <> ALL ('{}'::uuid[])) AND (claim_count < 100) AND (state = 'ready'::text) AND (available_at <= clock_timestamp()) AND (deadline > clock_timestamp()))",
+                        "Rows Removed by Filter": 0,
+                        "Shared Hit Blocks": 3,
+                        "Shared Read Blocks": 0,
+                        "Shared Dirtied Blocks": 0,
+                        "Shared Written Blocks": 0,
+                        "Local Hit Blocks": 0,
+                        "Local Read Blocks": 0,
+                        "Local Dirtied Blocks": 0,
+                        "Local Written Blocks": 0,
+                        "Temp Read Blocks": 0,
+                        "Temp Written Blocks": 0
+                      },
+                      {
+                        "Node Type": "Index Scan",
+                        "Parent Relationship": "Inner",
+                        "Parallel Aware": false,
+                        "Async Capable": false,
+                        "Scan Direction": "Forward",
+                        "Index Name": "events_pkey",
+                        "Relation Name": "events",
+                        "Alias": "e",
+                        "Startup Cost": 0.15,
+                        "Total Cost": 2.24,
+                        "Plan Rows": 1,
+                        "Plan Width": 54,
+                        "Actual Startup Time": 0.007,
+                        "Actual Total Time": 0.007,
+                        "Actual Rows": 1,
+                        "Actual Loops": 1,
+                        "Index Cond": "(id = d.event_id)",
+                        "Rows Removed by Index Recheck": 0,
+                        "Shared Hit Blocks": 2,
+                        "Shared Read Blocks": 0,
+                        "Shared Dirtied Blocks": 0,
+                        "Shared Written Blocks": 0,
+                        "Local Hit Blocks": 0,
+                        "Local Read Blocks": 0,
+                        "Local Dirtied Blocks": 0,
+                        "Local Written Blocks": 0,
+                        "Temp Read Blocks": 0,
+                        "Temp Written Blocks": 0
+                      }
+                    ]
+                  },
+                  {
+                    "Node Type": "Memoize",
+                    "Parent Relationship": "Inner",
+                    "Parallel Aware": false,
+                    "Async Capable": false,
+                    "Startup Cost": 0.16,
+                    "Total Cost": 1.95,
+                    "Plan Rows": 1,
+                    "Plan Width": 86,
+                    "Actual Startup Time": 0.007,
+                    "Actual Total Time": 0.008,
+                    "Actual Rows": 1,
+                    "Actual Loops": 1,
+                    "Cache Key": "d.endpoint_id",
+                    "Cache Mode": "logical",
+                    "Cache Hits": 0,
+                    "Cache Misses": 1,
+                    "Cache Evictions": 0,
+                    "Cache Overflows": 0,
+                    "Peak Memory Usage": 1,
+                    "Shared Hit Blocks": 2,
+                    "Shared Read Blocks": 0,
+                    "Shared Dirtied Blocks": 0,
+                    "Shared Written Blocks": 0,
+                    "Local Hit Blocks": 0,
+                    "Local Read Blocks": 0,
+                    "Local Dirtied Blocks": 0,
+                    "Local Written Blocks": 0,
+                    "Temp Read Blocks": 0,
+                    "Temp Written Blocks": 0,
+                    "Plans": [
+                      {
+                        "Node Type": "Index Scan",
+                        "Parent Relationship": "Outer",
+                        "Parallel Aware": false,
+                        "Async Capable": false,
+                        "Scan Direction": "Forward",
+                        "Index Name": "endpoints_pkey",
+                        "Relation Name": "endpoints",
+                        "Alias": "p",
+                        "Startup Cost": 0.15,
+                        "Total Cost": 1.94,
+                        "Plan Rows": 1,
+                        "Plan Width": 86,
+                        "Actual Startup Time": 0.006,
+                        "Actual Total Time": 0.006,
+                        "Actual Rows": 1,
+                        "Actual Loops": 1,
+                        "Index Cond": "(id = d.endpoint_id)",
+                        "Rows Removed by Index Recheck": 0,
+                        "Shared Hit Blocks": 2,
+                        "Shared Read Blocks": 0,
+                        "Shared Dirtied Blocks": 0,
+                        "Shared Written Blocks": 0,
+                        "Local Hit Blocks": 0,
+                        "Local Read Blocks": 0,
+                        "Local Dirtied Blocks": 0,
+                        "Local Written Blocks": 0,
+                        "Temp Read Blocks": 0,
+                        "Temp Written Blocks": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "Planning": {
+        "Shared Hit Blocks": 276,
+        "Shared Read Blocks": 0,
+        "Shared Dirtied Blocks": 0,
+        "Shared Written Blocks": 0,
+        "Local Hit Blocks": 0,
+        "Local Read Blocks": 0,
+        "Local Dirtied Blocks": 0,
+        "Local Written Blocks": 0,
+        "Temp Read Blocks": 0,
+        "Temp Written Blocks": 0
+      },
+      "Planning Time": 0.628,
+      "Triggers": [],
+      "Execution Time": 0.088
+    }
+  ]
+}

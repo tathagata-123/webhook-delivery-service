@@ -145,6 +145,21 @@ def test_scripted_errors_precede_business_commit(receiver):
     assert observed(receiver) == {'inbox': 1, 'effects': 1, 'arrivals': 4}
 
 
+def test_scripted_error_delays_headers_without_committing_business(receiver):
+    assert control(receiver, statuses=[503], slow_headers=0.2).status_code == 200
+    receiver.client.timeout = 0.04
+    with pytest.raises(httpx.ReadTimeout):
+        signed(receiver)
+    assert observed(receiver) == {'inbox': 0, 'effects': 0, 'arrivals': 1}
+    # Waiting for headers holds no receiver transaction or connection.
+    assert receiver.conn.execute('''SELECT count(*) AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND state = 'idle in transaction'
+    ''').fetchone()['n'] == 0
+    receiver.client.timeout = 1
+    assert signed(receiver).status_code == 204
+    assert observed(receiver) == {'inbox': 1, 'effects': 1, 'arrivals': 2}
+
+
 def test_receiver_controls_auth_bounds_and_default_off(receiver, monkeypatch):
     path = '/_local/faults/' + str(receiver.binding.id)
     assert receiver.client.post(path, json={}).status_code == 403

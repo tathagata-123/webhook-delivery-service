@@ -61,6 +61,8 @@ def receive(pool, endpoint, delivery, faults_enabled):
                     ''', (endpoint,))
     emit('receiver_arrival', endpoint_id=endpoint, delivery_id=delivery)
     if fault and fault['statuses']:
+        # Error headers can be slow too; the arrival transaction is already closed.
+        time.sleep(fault['slow_headers'])
         return fault['statuses'][0]  # Scripted pre-accept errors never enter the business transaction.
     try:
         with pool.connection() as conn:

@@ -1,0 +1,12 @@
+{
+  "git_commit": "130326831371eb10ce8972b8d29d714ca881a925",
+  "dirty": true,
+  "os": "macOS-26.5.2-arm64-arm-64bit",
+  "cpu": "Apple M4",
+  "logical_cpus": 10,
+  "container_limits": {
+    "lab": "4 CPUs / 2 GiB",
+    "postgres": "2 CPUs / 1 GiB"
+  },
+  "memory_bytes": 17179869184
+}

@@ -1,0 +1,41 @@
+# No host ports, no installed volumes, unique project name supplied by run.py.
+services:
+  db:
+    image: postgres:17.7-bookworm
+    environment:
+      POSTGRES_USER: tester
+      POSTGRES_PASSWORD: isolated-phase4-only
+      POSTGRES_DB: webhook_test
+      POSTGRES_INITDB_ARGS: --data-checksums
+    command: [postgres, -c, fsync=on, -c, synchronous_commit=on, -c, full_page_writes=on, -c, timezone=UTC]
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U tester -d webhook_test]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+    cpus: 2
+    mem_limit: 1g
+  lab:
+    build: ..
+    environment:
+      TEST_DATABASE_URL: postgresql://tester:isolated-phase4-only@db:5432/webhook_test
+      PYTHONPATH: /service
+      LOCAL_DEMO: '1'
+      CONFIG_PATH: /service/.local/config.json
+    volumes:
+      - ..:/service:ro
+      - ${PHASE4_OUTPUT:?run experiments/run.py}:/results
+    tmpfs:
+      - /service/.local
+    networks:
+      default:
+        aliases: [receiver]
+    cpus: 4
+    mem_limit: 2g
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  data:

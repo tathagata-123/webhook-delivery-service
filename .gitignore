@@ -8,3 +8,9 @@ __pycache__/
 .coverage
 htmlcov/
 .DS_Store
+.vscode/
+.idea/
+*.log
+experiments/results/run-*/
+experiments/results/my-*/
+experiments/results/reproduce-*/

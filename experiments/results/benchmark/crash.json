@@ -1,0 +1,420 @@
+{
+  "name": "crash",
+  "mode": "benchmark",
+  "release_at": "2026-12-01T23:44:29.341864+00:00",
+  "config": {
+    "WORKERS": "1",
+    "TENANT_CONCURRENCY": "8",
+    "ENDPOINT_CONCURRENCY": "8",
+    "GLOBAL_CAP": "100000",
+    "DELIVERY_LIFETIME": "300",
+    "MAX_CLAIMS": "100",
+    "LEASE_SECONDS": "2",
+    "RETRY_BASE": "0.1",
+    "RETRY_CAP": "1",
+    "POLL_INTERVAL": "0.01",
+    "SCHEDULING_POLICY": "fifo",
+    "CIRCUIT_BREAKER_ENABLED": "false",
+    "CIRCUIT_BREAKER_FAILURE_THRESHOLD": "3",
+    "CIRCUIT_BREAKER_COOLDOWN_SECONDS": "2",
+    "seed": 20261202,
+    "python": "3.12.12",
+    "payload_bytes": 256,
+    "fanout": 1,
+    "tenant_quotas": [
+      {
+        "name": "alpha",
+        "token_rate": "100000",
+        "token_burst": "100000",
+        "backlog_cap": 100000,
+        "endpoint_cap": 8
+      },
+      {
+        "name": "beta",
+        "token_rate": "100000",
+        "token_burst": "100000",
+        "backlog_cap": 100000,
+        "endpoint_cap": 8
+      }
+    ],
+    "postgres": "PostgreSQL 17.7 (Debian 17.7-3.pgdg12+1) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
+    "durability": {
+      "fsync": "on",
+      "synchronous_commit": "on",
+      "full_page_writes": "on",
+      "data_checksums": "on"
+    }
+  },
+  "tenants": {
+    "alpha": {
+      "accepted_events": 1,
+      "deliveries": 1,
+      "succeeded": 1,
+      "dead": 0,
+      "unresolved": 0,
+      "latency_s": {
+        "p50": 2.76552,
+        "p95": 2.76552,
+        "p99": 2.76552
+      },
+      "first_claim_s": {
+        "p50": 0.727363,
+        "p95": 0.727363,
+        "p99": 0.727363
+      },
+      "release_wait_s": {
+        "p50": 0.0044629573822021484,
+        "p95": 0.0044629573822021484,
+        "p99": 0.0044629573822021484
+      },
+      "throughput_s": 0.4895673339154646,
+      "measurement_seconds": 2.0426199436187744,
+      "claims": 2,
+      "receiver_requests": 2,
+      "outbound_calls": 2,
+      "claim_amplification": 2.0,
+      "request_amplification": 2.0,
+      "oldest_due_s": 0.0,
+      "peak_backlog": 1
+    }
+  },
+  "peak_workers": 1,
+  "peak_global_backlog": 1,
+  "receiver_inbox_total": 1,
+  "receiver_effects_total": "1",
+  "samples": [
+    {
+      "at": "2026-12-01T23:44:30.135406+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 1,
+          "leased": 1,
+          "succeeded": 0,
+          "oldest": "0"
+        }
+      ],
+      "workers": 1
+    },
+    {
+      "at": "2026-12-01T23:44:30.242131+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 1,
+          "leased": 1,
+          "succeeded": 0,
+          "oldest": "0"
+        }
+      ],
+      "workers": 1
+    },
+    {
+      "at": "2026-12-01T23:44:30.346725+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 1,
+          "leased": 1,
+          "succeeded": 0,
+          "oldest": "0"
+        }
+      ],
+      "workers": 1
+    },
+    {
+      "at": "2026-12-01T23:44:30.450720+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 1,
+          "leased": 1,
+          "succeeded": 0,
+          "oldest": "0"
+        }
+      ],
+      "workers": 1
+    },
+    {
+      "at": "2026-12-01T23:44:30.558276+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 1,
+          "leased": 1,
+          "succeeded": 0,
+          "oldest": "0"
+        }
+      ],
+      "workers": 1
+    },
+    {
+      "at": "2026-12-01T23:44:30.668095+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 1,
+          "leased": 1,
+          "succeeded": 0,
+          "oldest": "0"
+        }
+      ],
+      "workers": 1
+    },
+    {
+      "at": "2026-12-01T23:44:30.774429+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 1,
+          "leased": 1,
+          "succeeded": 0,
+          "oldest": "0"
+        }
+      ],
+      "workers": 1
+    },
+    {
+      "at": "2026-12-01T23:44:30.882032+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 1,
+          "leased": 1,
+          "succeeded": 0,
+          "oldest": "0"
+        }
+      ],
+      "workers": 1
+    },
+    {
+      "at": "2026-12-01T23:44:30.984930+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 1,
+          "leased": 1,
+          "succeeded": 0,
+          "oldest": "0"
+        }
+      ],
+      "workers": 1
+    },
+    {
+      "at": "2026-12-01T23:44:31.093631+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 1,
+          "leased": 1,
+          "succeeded": 0,
+          "oldest": "0"
+        }
+      ],
+      "workers": 1
+    },
+    {
+      "at": "2026-12-01T23:44:31.202236+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 1,
+          "leased": 1,
+          "succeeded": 0,
+          "oldest": "0"
+        }
+      ],
+      "workers": 1
+    },
+    {
+      "at": "2026-12-01T23:44:31.311622+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 1,
+          "leased": 1,
+          "succeeded": 0,
+          "oldest": "0"
+        }
+      ],
+      "workers": 1
+    },
+    {
+      "at": "2026-12-01T23:44:31.419878+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 0,
+          "leased": 0,
+          "succeeded": 1,
+          "oldest": "0"
+        }
+      ],
+      "workers": 0
+    }
+  ],
+  "before_crash": {
+    "id": "d5a49f81-29bd-48de-84ce-f232f087334a",
+    "generation": 1,
+    "claim_count": 1,
+    "lease_until": "2026-12-01 23:44:31.346096+00:00",
+    "state": "leased"
+  },
+  "crash_at": "2026-12-01T23:44:29.399231+00:00",
+  "restart_release_at": "2026-12-01T23:44:30.133774+00:00",
+  "restart_at": "2026-12-01T23:44:29.410560+00:00",
+  "attempts": [
+    {
+      "delivery_id": "d5a49f81-29bd-48de-84ce-f232f087334a",
+      "generation": 1,
+      "run": 1,
+      "claim_number": 1,
+      "claimed_at": "2026-12-01 23:44:29.346327+00:00",
+      "lease_until": "2026-12-01 23:44:31.346096+00:00",
+      "started_at": null,
+      "finished_at": "2026-12-01 23:44:31.356742+00:00",
+      "status": null,
+      "outcome": "lease_expired"
+    },
+    {
+      "delivery_id": "d5a49f81-29bd-48de-84ce-f232f087334a",
+      "generation": 2,
+      "run": 1,
+      "claim_number": 2,
+      "claimed_at": "2026-12-01 23:44:31.373317+00:00",
+      "lease_until": "2026-12-01 23:44:33.373169+00:00",
+      "started_at": null,
+      "finished_at": "2026-12-01 23:44:31.384935+00:00",
+      "status": 204,
+      "outcome": "http_204"
+    }
+  ],
+  "receiver_arrivals": [
+    {
+      "endpoint_id": "03077e01-cb56-545a-81ec-bc4e1cdda4cc",
+      "delivery_id": "d5a49f81-29bd-48de-84ce-f232f087334a",
+      "requests": 2,
+      "first_at": "2026-12-01 23:44:29.350613+00:00",
+      "last_at": "2026-12-01 23:44:31.379205+00:00"
+    }
+  ],
+  "receiver_timeline": [
+    {
+      "at": "2026-12-01T23:44:29.351992+00:00",
+      "event": "receiver_arrival",
+      "endpoint_id": "03077e01-cb56-545a-81ec-bc4e1cdda4cc",
+      "delivery_id": "d5a49f81-29bd-48de-84ce-f232f087334a"
+    },
+    {
+      "at": "2026-12-01T23:44:29.352936+00:00",
+      "event": "receiver_commit",
+      "endpoint_id": "03077e01-cb56-545a-81ec-bc4e1cdda4cc",
+      "delivery_id": "d5a49f81-29bd-48de-84ce-f232f087334a",
+      "inserted": true
+    },
+    {
+      "at": "2026-12-01T23:44:31.380644+00:00",
+      "event": "receiver_arrival",
+      "endpoint_id": "03077e01-cb56-545a-81ec-bc4e1cdda4cc",
+      "delivery_id": "d5a49f81-29bd-48de-84ce-f232f087334a"
+    },
+    {
+      "at": "2026-12-01T23:44:31.381231+00:00",
+      "event": "receiver_commit",
+      "endpoint_id": "03077e01-cb56-545a-81ec-bc4e1cdda4cc",
+      "delivery_id": "d5a49f81-29bd-48de-84ce-f232f087334a",
+      "inserted": false
+    }
+  ],
+  "sender_timeline": [
+    {
+      "at": "2026-12-01T23:44:29.331102+00:00",
+      "event": "dispatcher_ready"
+    },
+    {
+      "at": "2026-12-01T23:44:29.347744+00:00",
+      "event": "claim",
+      "tenant_id": "edec8234-e344-5ef7-9ea4-fbf1f0975398",
+      "delivery_id": "d5a49f81-29bd-48de-84ce-f232f087334a",
+      "generation": 1,
+      "run": 1
+    },
+    {
+      "at": "2026-12-01T23:44:29.348018+00:00",
+      "event": "outbound_call",
+      "delivery_id": "d5a49f81-29bd-48de-84ce-f232f087334a",
+      "generation": 1
+    },
+    {
+      "at": "2026-12-01T23:44:29.348468+00:00",
+      "event": "futures",
+      "outstanding": 1,
+      "peak": 1
+    },
+    {
+      "at": "2026-12-01T23:44:30.122145+00:00",
+      "event": "dispatcher_ready"
+    },
+    {
+      "at": "2026-12-01T23:44:31.357794+00:00",
+      "event": "expiry",
+      "tenant_id": "edec8234-e344-5ef7-9ea4-fbf1f0975398",
+      "delivery_id": "d5a49f81-29bd-48de-84ce-f232f087334a",
+      "generation": 1,
+      "state": "ready"
+    },
+    {
+      "at": "2026-12-01T23:44:31.374684+00:00",
+      "event": "claim",
+      "tenant_id": "edec8234-e344-5ef7-9ea4-fbf1f0975398",
+      "delivery_id": "d5a49f81-29bd-48de-84ce-f232f087334a",
+      "generation": 2,
+      "run": 1
+    },
+    {
+      "at": "2026-12-01T23:44:31.375330+00:00",
+      "event": "outbound_call",
+      "delivery_id": "d5a49f81-29bd-48de-84ce-f232f087334a",
+      "generation": 2
+    },
+    {
+      "at": "2026-12-01T23:44:31.376224+00:00",
+      "event": "futures",
+      "outstanding": 1,
+      "peak": 1
+    },
+    {
+      "at": "2026-12-01T23:44:31.382981+00:00",
+      "event": "outbound_result",
+      "delivery_id": "d5a49f81-29bd-48de-84ce-f232f087334a",
+      "generation": 2,
+      "outcome": "http_204",
+      "status": 204
+    },
+    {
+      "at": "2026-12-01T23:44:31.385591+00:00",
+      "event": "settlement",
+      "tenant_id": "edec8234-e344-5ef7-9ea4-fbf1f0975398",
+      "delivery_id": "d5a49f81-29bd-48de-84ce-f232f087334a",
+      "generation": 2,
+      "outcome": "http_204",
+      "state": "succeeded"
+    },
+    {
+      "at": "2026-12-01T23:44:31.385659+00:00",
+      "event": "futures",
+      "outstanding": 0,
+      "peak": 1
+    },
+    {
+      "at": "2026-12-01T23:44:31.420313+00:00",
+      "event": "futures",
+      "outstanding": 0,
+      "peak": 1
+    }
+  ],
+  "recovered_claim_at": "2026-12-01 23:44:31.373317+00:00",
+  "success_at": "2026-12-01 23:44:31.384484+00:00",
+  "recovery_from_restart_s": 1.973924,
+  "recovery_after_expiry_s": 0.027221
+}

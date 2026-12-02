@@ -1,0 +1,106 @@
+{
+  "name": "rate-limit",
+  "mode": "benchmark",
+  "release_at": "2026-12-01T23:48:48.828822+00:00",
+  "config": {
+    "WORKERS": "8",
+    "TENANT_CONCURRENCY": "8",
+    "ENDPOINT_CONCURRENCY": "8",
+    "GLOBAL_CAP": "100000",
+    "DELIVERY_LIFETIME": "300",
+    "MAX_CLAIMS": "100",
+    "LEASE_SECONDS": "15",
+    "RETRY_BASE": "0.1",
+    "RETRY_CAP": "1",
+    "POLL_INTERVAL": "0.01",
+    "SCHEDULING_POLICY": "fifo",
+    "CIRCUIT_BREAKER_ENABLED": "false",
+    "CIRCUIT_BREAKER_FAILURE_THRESHOLD": "3",
+    "CIRCUIT_BREAKER_COOLDOWN_SECONDS": "2",
+    "seed": 20261202,
+    "python": "3.12.12",
+    "payload_bytes": 2,
+    "fanout": 1,
+    "tenant_quotas": [
+      {
+        "name": "alpha",
+        "token_rate": "1",
+        "token_burst": "2",
+        "backlog_cap": 100000,
+        "endpoint_cap": 8
+      },
+      {
+        "name": "beta",
+        "token_rate": "1",
+        "token_burst": "2",
+        "backlog_cap": 100000,
+        "endpoint_cap": 8
+      }
+    ],
+    "postgres": "PostgreSQL 17.7 (Debian 17.7-3.pgdg12+1) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
+    "durability": {
+      "fsync": "on",
+      "synchronous_commit": "on",
+      "full_page_writes": "on",
+      "data_checksums": "on"
+    }
+  },
+  "tenants": {
+    "alpha": {
+      "accepted_events": 3,
+      "deliveries": 3,
+      "succeeded": 3,
+      "dead": 0,
+      "unresolved": 0,
+      "latency_s": {
+        "p50": 1.890682,
+        "p95": 1.891457,
+        "p99": 1.891457
+      },
+      "first_claim_s": {
+        "p50": 1.879212,
+        "p95": 1.879917,
+        "p99": 1.879917
+      },
+      "release_wait_s": {
+        "p50": 0.008254051208496094,
+        "p95": 0.011471986770629883,
+        "p99": 0.011471986770629883
+      },
+      "throughput_s": 149.52777744768332,
+      "measurement_seconds": 0.020063161849975586,
+      "claims": 3,
+      "receiver_requests": 3,
+      "outbound_calls": 3,
+      "claim_amplification": 1.0,
+      "request_amplification": 1.0,
+      "oldest_due_s": 1.877107,
+      "peak_backlog": 3
+    }
+  },
+  "peak_workers": 3,
+  "peak_global_backlog": 3,
+  "receiver_inbox_total": 3,
+  "receiver_effects_total": "3",
+  "samples": [
+    {
+      "at": "2026-12-01T23:48:48.830809+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 3,
+          "leased": 0,
+          "succeeded": 0,
+          "oldest": "1.877107"
+        }
+      ],
+      "workers": 0
+    }
+  ],
+  "refill_rate_s": 1,
+  "burst": 2,
+  "admission": {
+    "202:accepted": 3,
+    "429:tenant_rate": 4
+  }
+}
