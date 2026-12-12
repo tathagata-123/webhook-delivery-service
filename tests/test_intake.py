@@ -179,7 +179,7 @@ def test_delayed_ready_and_leased_count_toward_capacity(service, conn, settings)
     conn.execute('UPDATE tenants SET backlog_cap = 3')
     leased = claim_one(conn, settings)
     retry = claim_one(conn, settings)
-    assert settle(conn, retry, http_outcome(503, '60'), settings)
+    assert settle(conn, retry, http_outcome(503), settings, uniform=lambda low, high: high)
     assert send(service, key='second').status_code == 429
     assert counts(service)['deliveries'] == 2
     assert settle(conn, leased, http_outcome(400), settings)

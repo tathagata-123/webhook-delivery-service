@@ -22,15 +22,14 @@ def disposable_database():
             admin.execute(sql.SQL('DROP DATABASE {}').format(sql.Identifier(name)))
 
 
-def configure_fault(conn, endpoint, *, statuses=(), slow_headers=0, commit_delay=0,
-                    rollback_once=False, gate_once=False, release=False):
+def configure_fault(conn, endpoint, *, slow_headers=0, commit_delay=0, gate_once=False,
+                    outage_seconds=0, release=False):
     if release:
         conn.execute('UPDATE faults SET released = true WHERE endpoint_id = %s', (endpoint,))
         return
-    conn.execute('''
-        INSERT INTO faults (endpoint_id, statuses, slow_headers, commit_delay, rollback_once, gate_once)
-        VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (endpoint_id) DO UPDATE
-        SET statuses = EXCLUDED.statuses, slow_headers = EXCLUDED.slow_headers,
-            commit_delay = EXCLUDED.commit_delay, rollback_once = EXCLUDED.rollback_once,
-            gate_once = EXCLUDED.gate_once, gate_entered = false, released = false
-    ''', (endpoint, list(statuses), slow_headers, commit_delay, rollback_once, gate_once))
+    return conn.execute('''
+        INSERT INTO faults (endpoint_id, slow_headers, commit_delay, gate_once, outage_start, outage_end)
+        SELECT %s, %s, %s, %s, start_at, start_at + %s * interval '1 second'
+        FROM (SELECT clock_timestamp() AS start_at) clock
+        RETURNING outage_start, outage_end
+    ''', (endpoint, slow_headers, commit_delay, gate_once, outage_seconds)).fetchone()

@@ -45,60 +45,54 @@ def verify(headers, raw, path, secret, now):
     raise HTTPException(401)
 
 
+def wait_for_release(pool, endpoint):
+    with pool.connection() as conn:
+        conn.execute('UPDATE faults SET gate_entered = true WHERE endpoint_id = %s', (endpoint,))
+    end = time.monotonic() + 30
+    while time.monotonic() < end:
+        with pool.connection() as conn:
+            row = conn.execute('SELECT released FROM faults WHERE endpoint_id = %s', (endpoint,)).fetchone()
+        if row['released']:
+            return
+        time.sleep(0.05)
+
+
 def receive(pool, endpoint, delivery, faults_enabled):
     fault = None
-    with pool.connection() as conn:
-        with conn.transaction():
-            conn.execute('''
-                INSERT INTO arrivals (endpoint_id, delivery_id) VALUES (%s, %s)
-                ON CONFLICT (endpoint_id, delivery_id) DO UPDATE
-                SET requests = arrivals.requests + 1, last_at = clock_timestamp()
-            ''', (endpoint, delivery))
-            if faults_enabled:
-                fault = conn.execute('SELECT * FROM faults WHERE endpoint_id = %s FOR UPDATE',
-                                     (endpoint,)).fetchone()
-                if fault and fault['statuses']:
-                    conn.execute('UPDATE faults SET statuses = statuses[2:] WHERE endpoint_id = %s', (endpoint,))
-                elif fault:
-                    conn.execute('''
-                        UPDATE faults SET commit_delay = 0, rollback_once = false, gate_once = false
-                        WHERE endpoint_id = %s
-                    ''', (endpoint,))
-    emit('receiver_arrival', endpoint_id=endpoint, delivery_id=delivery)
-    if fault and fault['statuses']:
-        # Error headers can be slow too; the arrival transaction is already closed.
+    with pool.connection() as conn, conn.transaction():
+        if faults_enabled:
+            fault = conn.execute('SELECT * FROM faults WHERE endpoint_id = %s FOR UPDATE',
+                                 (endpoint,)).fetchone()
+        decided_at = conn.execute('''
+            INSERT INTO arrivals (endpoint_id, delivery_id) VALUES (%s, %s)
+            ON CONFLICT (endpoint_id, delivery_id) DO UPDATE
+            SET requests = arrivals.requests + 1, last_at = clock_timestamp()
+            RETURNING last_at
+        ''', (endpoint, delivery)).fetchone()['last_at']
+        outage = fault and fault['outage_start'] <= decided_at < fault['outage_end']
+        if fault and not outage and (fault['gate_once'] or fault['commit_delay']):
+            conn.execute('UPDATE faults SET gate_once = false, commit_delay = 0 WHERE endpoint_id = %s',
+                         (endpoint,))
+    emit('receiver_arrival', endpoint_id=endpoint, delivery_id=delivery,
+         decided_at=decided_at, simulated_status=503 if outage else 204)
+    if outage:
         time.sleep(fault['slow_headers'])
-        return fault['statuses'][0]  # Scripted pre-accept errors never enter the business transaction.
-    try:
-        with pool.connection() as conn:
-            with conn.transaction():
-                inserted = conn.execute('''
-                    INSERT INTO inbox (endpoint_id, delivery_id) VALUES (%s, %s)
-                    ON CONFLICT DO NOTHING RETURNING delivery_id
-                ''', (endpoint, delivery)).fetchone()
-                if inserted:
-                    if fault and fault['rollback_once']:
-                        raise RuntimeError('test rollback')
-                    conn.execute('''
-                        INSERT INTO business (endpoint_id, effects) VALUES (%s, 1)
-                        ON CONFLICT (endpoint_id) DO UPDATE SET effects = business.effects + 1
-                    ''', (endpoint,))
-    except RuntimeError:
-        emit('receiver_rollback', endpoint_id=endpoint, delivery_id=delivery)
         return 503
-    # Inbox and business have committed. No connection/transaction is held during waits.
+
+    with pool.connection() as conn, conn.transaction():
+        inserted = conn.execute('''
+            INSERT INTO inbox (endpoint_id, delivery_id) VALUES (%s, %s)
+            ON CONFLICT DO NOTHING RETURNING delivery_id
+        ''', (endpoint, delivery)).fetchone()
+        if inserted:
+            conn.execute('''
+                INSERT INTO business (endpoint_id, effects) VALUES (%s, 1)
+                ON CONFLICT (endpoint_id) DO UPDATE SET effects = business.effects + 1
+            ''', (endpoint,))
     emit('receiver_commit', endpoint_id=endpoint, delivery_id=delivery, inserted=bool(inserted))
     if fault:
         if fault['gate_once']:
-            with pool.connection() as conn:
-                conn.execute('UPDATE faults SET gate_entered = true WHERE endpoint_id = %s', (endpoint,))
-            end = time.monotonic() + 30
-            while time.monotonic() < end:
-                with pool.connection() as conn:
-                    released = conn.execute('SELECT released FROM faults WHERE endpoint_id = %s', (endpoint,)).fetchone()
-                if released and released['released']:
-                    break
-                time.sleep(0.05)
+            wait_for_release(pool, endpoint)
         time.sleep(max(fault['slow_headers'], fault['commit_delay']))
     return 204
 
@@ -119,8 +113,8 @@ def create_app(signing_keys=None, database_url=None, faults_enabled=None):
                               kwargs={'autocommit': True, 'row_factory': dict_row, 'connect_timeout': 3,
                                       'options': '-c statement_timeout=3000 -c lock_timeout=2000'}, open=False)
         app.state.pool = pool
-        await run_in_threadpool(pool.open, wait=True, timeout=5)
         try:
+            await run_in_threadpool(pool.open, wait=True, timeout=5)
             yield
         finally:
             await run_in_threadpool(pool.close)
@@ -149,6 +143,6 @@ def create_app(signing_keys=None, database_url=None, faults_enabled=None):
         raw, _ = await read_object(request, BODY)
         endpoint, delivery = verify(request.headers, raw, path, secret, time.time())
         status = await run_in_threadpool(receive, app.state.pool, endpoint, delivery, faults_enabled)
-        return Response(status_code=status, headers={'Retry-After': '1'} if status in (429, 503) else None)
+        return Response(status_code=status)
 
     return app

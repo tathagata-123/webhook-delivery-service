@@ -28,7 +28,7 @@ The receiver is a cooperating example application, not part of the sender's deli
 
 - Tenant authentication, tenant-scoped reads and publishing idempotency; exact accepted payload bytes are retained.
 - Immutable event-type subscriptions and selective, transactional fan-out. A duplicate publication returns its original frozen receipt.
-- Durable queue, atomic lease and attempt updates, crash recovery, bounded retries, full-jitter exponential backoff and `Retry-After` support.
+- Durable queue, atomic lease and attempt updates, crash recovery, bounded retries and full-jitter exponential backoff. Only API backpressure uses `Retry-After`.
 - FIFO or tenant round-robin scheduling; bounded global, tenant and endpoint concurrency; token bucket rate limits and atomic backlog admission.
 - Optional endpoint circuit breakers with one recovery probe.
 - Tenant HMAC signatures over path, identity, timestamp and raw bytes, with receiver-side transactional inbox deduplication and one local business mutation per retained delivery identity.

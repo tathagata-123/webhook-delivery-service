@@ -1,9 +1,9 @@
 from datetime import datetime, timedelta, timezone
-from email.utils import format_datetime
 
 import pytest
 
-from app.policy import Outcome, decision, http_outcome, retry_after_at
+from app.circuit_breaker import health
+from app.policy import INCONCLUSIVE, Outcome, decision, http_outcome
 from app.settings import Settings
 from app.signing import signed_headers
 
@@ -12,11 +12,11 @@ NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 SETTINGS = Settings('', ())
 
 
-@pytest.mark.parametrize('status,kind', [(200, 'success'), (204, 'success'), (299, 'success'),
-    (301, 'terminal'), (307, 'terminal'), (400, 'terminal'), (401, 'terminal'), (404, 'terminal'),
-    (408, 'transient'), (429, 'transient'), (500, 'transient'), (503, 'transient'), (599, 'transient')])
-def test_status_policy(status, kind):
-    assert http_outcome(status).kind == kind
+@pytest.mark.parametrize('status', [None, -1, 99, 100, 101, 199, 600, 999])
+def test_unsupported_status_is_visible_and_neutral(status):
+    outcome = http_outcome(status)
+    assert outcome.status is None and health(outcome) == 'neutral'
+    assert decision(outcome, 1, NOW, NOW, SETTINGS) == ('dead', NOW, 'unsupported_http_status')
 
 
 def test_independent_hmac_vector():
@@ -33,6 +33,12 @@ def test_independent_hmac_vector():
                        'Webhook-Signature': '26185db0a49be0139a417c234f7c84c6be36c5b5a2645b84d181b9e86c5512fb'}
 
 
+@pytest.mark.parametrize('base,cap', [(-1, 1), (2, 1), (1, 3601), (1, float('inf')), (float('nan'), 1)])
+def test_finite_retry_bounds(base, cap):
+    with pytest.raises(ValueError):
+        Settings('', (), retry_base=base, retry_cap=cap)
+
+
 @pytest.mark.parametrize('k,ceiling', [(1, 1), (2, 2), (3, 4), (7, 60)])
 def test_full_jitter_bounds(k, ceiling):
     from dataclasses import replace
@@ -45,27 +51,16 @@ def test_full_jitter_bounds(k, ceiling):
         assert (state, due, reason) == ('ready', NOW + timedelta(seconds=ceiling * fraction), 'http_500')
 
 
-@pytest.mark.parametrize('value', ['10', format_datetime(NOW + timedelta(seconds=10), usegmt=True),
-                                 'Thu Jan  1 00:00:10 2026'])
-@pytest.mark.parametrize('status', [429, 503])
-def test_retry_after_lower_bound_and_horizon(value, status):
-    outcome = http_outcome(status, value)
-    assert decision(outcome, 1, NOW + timedelta(seconds=11), NOW, SETTINGS, lambda *_: 0)[:2] == (
-        'ready', NOW + timedelta(seconds=10))
-    assert decision(outcome, 1, NOW + timedelta(seconds=10), NOW, SETTINGS, lambda *_: 0)[2] == 'retry_deadline'
+@pytest.mark.parametrize('outcome', [http_outcome(503), Outcome(INCONCLUSIVE, 'lease_expired')])
+def test_retry_limits(outcome):
+    assert decision(outcome, 5, NOW + timedelta(hours=1), NOW, SETTINGS)[2] == 'attempt_limit'
+    assert decision(outcome, 1, NOW, NOW, SETTINGS)[2] == 'deadline'
+    for remaining in (0.5, 1):
+        deadline = NOW + timedelta(seconds=remaining)
+        assert decision(outcome, 1, deadline, NOW, SETTINGS, lambda low, high: high) == (
+            'dead', NOW, 'retry_deadline')
 
 
-@pytest.mark.parametrize('value', [None, '', '-2', '1.5', 'nonsense', 'NaN', 'Wed, 01 Jan 2025 00:00:00 GMT'])
-def test_invalid_or_past_retry_after(value):
-    assert retry_after_at(value, NOW) == NOW
-
-
-def test_exhaustion_and_success_after_start_deadline():
-    assert decision(http_outcome(500), 5, NOW + timedelta(hours=1), NOW, SETTINGS)[2] == 'attempt_limit'
-    assert decision(http_outcome(500), 1, NOW, NOW, SETTINGS)[2] == 'deadline'
+def test_final_responses_take_precedence_over_retry_limits():
     assert decision(http_outcome(204), 5, NOW - timedelta(seconds=1), NOW, SETTINGS)[0] == 'succeeded'
-    assert decision(http_outcome(404), 1, NOW + timedelta(hours=1), NOW, SETTINGS)[2] == 'http_404'
-    assert decision(http_outcome(503, '9' * 128), 1, NOW + timedelta(hours=1), NOW, SETTINGS)[2] == 'retry_deadline'
-    assert http_outcome(500, '100').retry_after is None
-    assert http_outcome(999) == Outcome('terminal', 'invalid_http_status')
-    assert http_outcome(429, '0' * 200 + '10').retry_after == '10'
+    assert decision(http_outcome(400), 5, NOW, NOW, SETTINGS) == ('dead', NOW, 'http_400')

@@ -87,8 +87,6 @@ services:
     environment:
       RECEIVER_DATABASE_URL: postgresql://receiver_runtime:${RECEIVER_PASSWORD}@db:5432/receiver
       SIGNING_PATH: /service/.local/signing.json
-      LOCAL_DEMO: '1'
-      RECEIVER_FAULTS: ${RECEIVER_FAULTS:-0}
     volumes:
       - ./.local/signing.json:/service/.local/signing.json:ro
     healthcheck:

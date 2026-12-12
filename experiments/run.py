@@ -160,14 +160,20 @@ class Lab:
                         pass
         return rows
 
-    def dispatch(self):
+    def dispatch(self, outage=None):
         ready_before = sum(r.get('event')=='dispatcher_ready' for r in self.events('dispatcher'))
         release_file = Path(self.env['EXPERIMENT_RELEASE'])
         release_file.unlink(missing_ok=True)
         self.process_started_at = self.now()
         self.start('dispatcher', [sys.executable, '-m', 'experiments.workload'])
         self.until(lambda: sum(r.get('event')=='dispatcher_ready' for r in self.events('dispatcher'))>ready_before, 10)
-        self.release = self.now()
+        # The SQL arm and the release share one clock sample, after dispatcher readiness.
+        if outage:
+            window = self.fault(**outage)
+            self.release = window['outage_start'].isoformat()
+            self.recovered_at = window['outage_end'].isoformat()
+        else:
+            self.release = self.now()
         release_file.touch()
         return self.release
 
@@ -206,7 +212,7 @@ class Lab:
 
     def fault(self, endpoint, **options):
         from scripts.isolated import configure_fault
-        configure_fault(self.rc, endpoint, **options)
+        return configure_fault(self.rc, endpoint, **options)
 
     def sample_if_due(self):
         if time.monotonic()-self.last_sample < 0.1:
@@ -257,8 +263,8 @@ def reliability(args, kind):
     from experiments.workload import burst
     with Lab(args, kind, args.seed, workers=1, lease_seconds=2 if kind=='crash' else 15) as lab:
         endpoint = lab.create_endpoint()
-        lab.fault(endpoint, **({'gate_once': True} if kind=='crash' else {'commit_delay': 6}))
         burst(lab, 'alpha', 1)
+        lab.fault(endpoint, gate_once=kind=='crash', commit_delay=6 if kind=='duplicate' else 0)
         initial_release = lab.dispatch()
         extra = {}
         if kind == 'crash':
@@ -267,6 +273,8 @@ def reliability(args, kind):
                 FROM deliveries d JOIN attempts a ON a.delivery_id=d.id AND a.claim_number=d.claim_count
                 WHERE a.finished_at IS NULL''').fetchone()
             assert old['state']=='leased' and old['claim_number']==1
+            assert lab.rc.execute('SELECT delivery_id FROM inbox').fetchone()['delivery_id']==old['id']
+            assert lab.rc.execute('SELECT effects FROM business').fetchone()['effects']==1
             extra.update(before_crash=old, crash_at=lab.now())
             lab.stop('dispatcher', kill=True)
             lab.fault(endpoint, release=True)
@@ -382,24 +390,13 @@ def circuits(args):
                 for tenant in endpoints:
                     burst(lab,tenant,1,'warmup')
                 lab.drain()
-                lab.fault(endpoints['alpha'], slow_headers=0.15)
                 lab.fault(endpoints['beta'], slow_headers=0.005)
                 burst(lab,'alpha',args.noisy)
                 burst(lab,'beta',args.healthy)
-                lab.fault(endpoints['alpha'], statuses=[503]*32, slow_headers=0.15)
-                outage_at = lab.dispatch()
-                end = time.monotonic()+args.outage_seconds
-                while time.monotonic()<end:
-                    row = lab.rc.execute('SELECT cardinality(statuses) AS n FROM faults WHERE endpoint_id=%s',
-                                          (endpoints['alpha'],)).fetchone()
-                    if row['n']<16:
-                        lab.fault(endpoints['alpha'], statuses=[503]*32, slow_headers=0.15)
-                    lab.sample_if_due()
-                    time.sleep(0.05)
-                lab.fault(endpoints['alpha'], slow_headers=0.15)
-                recovered_at = lab.now()
+                lab.dispatch(outage=dict(endpoint=endpoints['alpha'], slow_headers=0.15,
+                                         outage_seconds=args.outage_seconds))
                 lab.drain()
-                lab.save({'trial':trial,'enabled':enabled,'outage_at':outage_at,'recovered_at':recovered_at,
+                lab.save({'trial':trial,'enabled':enabled,'outage_at':lab.release,'recovered_at':lab.recovered_at,
                           'outage_seconds':args.outage_seconds,'receiver_delays_s':{'alpha':0.15,'beta':0.005}})
 
 

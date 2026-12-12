@@ -58,7 +58,7 @@ def main():
             conn.execute(sql.SQL('GRANT USAGE ON SCHEMA public TO {}').format(runtime))
             conn.execute(sql.SQL('GRANT SELECT, INSERT ON inbox TO {}').format(runtime))
             conn.execute(sql.SQL('GRANT SELECT, INSERT, UPDATE ON business, arrivals TO {}').format(runtime))
-            conn.execute(sql.SQL('GRANT SELECT, UPDATE ON faults TO {}').format(runtime))
+            conn.execute(sql.SQL('GRANT SELECT, UPDATE (gate_once, gate_entered, commit_delay) ON faults TO {}').format(runtime))
     # Verify existing passwords instead of silently rotating them on a repeated run.
     for role, variable in ROLES.items():
         database = sender_database if role == sender_role else receiver_database

@@ -13,7 +13,7 @@ The service uses one active scheduler, direct SQL and short transactions. Postgr
 | `app/queue_store.py` | `claim_one`, `finish`, `settle`, `sweep`, status/receipt readers | Durable queue transitions, ownership checks and tenant-scoped status |
 | `app/dispatcher.py` | `open_scheduler`, `Dispatcher.claim_next`, `step`, `run` | Single scheduler session, FIFO/fair selection and physical worker accounting |
 | `app/worker.py` | `make_client`, `send_once` | One outbound request, no SQL or transport retries |
-| `app/policy.py` | `http_outcome`, `retry_after_at`, `decision` | Retry classification, deadlines, budgets, jitter and Retry-After |
+| `app/policy.py` | `http_outcome`, `decision` | Delivery and health rules, deadlines, budgets and jitter |
 | `app/circuit_breaker.py` | `health`, `CircuitBreaker` | Endpoint health evidence, cooldown and single-probe state machine |
 | `app/signing.py` | `signed_headers` | Versioned HMAC over the canonical path, identities, timestamp and exact payload bytes |
 | `app/metrics.py` | `emit`, `summary` | Bounded JSON events and a read-only DB summary |
@@ -76,9 +76,19 @@ The sweep rechecks overdue or exhausted ready rows in a single conditional write
 
 ## Retry policy and deadlines
 
-2xx succeeds. HTTP 408, 429 and 5xx, network interruptions, connection failures and timeouts are transient. Other statuses (including redirects) are terminal; redirects are never followed. Missing signing secrets, invalid destinations and certificate verification failures are terminal configuration errors. Unexpected worker errors remain visible and leave the lease for recovery.
+The worker sends once and closes the unread response. The rule attached to its outcome gives the sender action and the circuit signal independently.
 
-Full jitter chooses uniformly from `[0, min(cap, base * 2^(claim_number-1))]`. Valid Retry-After delta/date hints on 429/503 are lower bounds; malformed hints are ignored and enormous valid hints cannot wrap into an early retry. A retry due at or after the deadline becomes dead. Success under a valid lease is accepted even after the delivery deadline.
+| Observation | Delivery action | Endpoint evidence |
+|---|---|---|
+| 2xx | Succeed | Responsive |
+| 3xx and 4xx except 408 and 429 | End without following redirects | Responsive |
+| 408, 429, 5xx, connection failure, network interruption, remote protocol error, connect/read/write timeout | Consider retry | Failure |
+| Local HTTP pool timeout or lease expiry | Consider retry | None |
+| Nonfinal or invalid status | End with `unsupported_http_status` | None |
+
+Local configuration and programming exceptions reach the scheduler. It logs the exception type and leaves the lease for recovery. No send, rejected settlement and uncertain commit supply no health evidence.
+
+After a transient result or expiry, the sender checks the claim budget and database time. Full jitter chooses uniformly from `[0, min(cap, base * 2^(claim_number-1))]`. A retry due at or after the deadline becomes dead. Success under a valid lease is accepted even after the delivery deadline. The sender ignores remote retry hints. The intake API still returns short backpressure hints.
 
 Automatic retries keep the delivery ID, payload and original deadline. The claim count never resets. Once a delivery reaches `succeeded` or `dead`, it stays there. Submitting the same accepted key and bytes returns the original receipt without scheduling work. A new publication has its own delivery IDs.
 
@@ -92,7 +102,7 @@ stateDiagram-v2
     HALF_OPEN --> OPEN: failure / inconclusive result
 ```
 
-Only accepted, committed settlements provide health evidence. Retryable HTTP responses and timeout/connection failures qualify as failures; terminal HTTP responses still demonstrate responsiveness and reset/close the circuit. Configuration/TLS errors and unknown local outcomes are neutral. Old requests finishing while OPEN cannot close it or extend its cooldown.
+Only accepted, committed settlements inform endpoint health. A 400 probe can close the circuit even as its delivery dies. A final 503 still counts as a failure when the queue records `attempt_limit`. An HTTP read timeout can exhaust that same budget even though the receiver has already committed the effect. Old requests finishing while OPEN cannot close the circuit or extend its cooldown.
 
 OPEN filters the endpoint from claims without changing delivery timestamps, budgets or identity. When cooldown expires, every old local future must also drain before a probe is permitted. The scheduler changes to HALF_OPEN only after successful submission and recomputes blocking before the next slot; HALF_OPEN permits no additional claim. Probe exceptions, neutral results and rejected stale settlements reopen for a full cooldown. A submission failure leaves OPEN and stops dispatch. A database settlement error is fatal before circuit state changes.
 
@@ -104,7 +114,9 @@ The dispatcher and receiver share one map of tenant signing keys, separate from 
 
 The receiver first commits verified arrival evidence independently, then inserts `(endpoint_id,delivery_id)` into its inbox and increments business effects only if that insert is new, in the same transaction. Concurrent duplicates contend on the unique key. Rollback removes both the inbox insert and mutation. A lost response after commit can trigger another HTTP request; the duplicate returns success without repeating the local effect.
 
-Only the tests and lab configure faults through SQL in their disposable receiver databases. Fault processing requires `LOCAL_DEMO=1` and `RECEIVER_FAULTS=1`. There is no HTTP control route. `statuses` holds at most 32 pre-business errors; `slow_headers` delays both error and success headers; `commit_delay` is a one-shot delay after committing; `rollback_once` rolls back a new effect; `gate_once` waits after commit for external release, at most 30 seconds. Faults are consumed under a short row lock and waits hold no connection.
+Only tests and the disposable lab enable SQL faults. The lab sets `LOCAL_DEMO=1` and `RECEIVER_FAULTS=1` for its receiver and uses its own database connection for control. The normal Compose receiver has no fault switch or HTTP control route.
+
+The arrival upsert returns the receiver database time used for the decision. The receiver logs that time and simulated status before waiting. Every verified arrival in `[outage_start, outage_end)` gets a pre-business 503. Other arrivals consume any one-shot gate or lost-reply delay under the same row lock as the fault check. Those waits begin only after the inbox and effect commit. Slow headers apply to both responses. Each delay, outage and gate wait is bounded to 30 seconds. Sleeps hold no pool connection. A disposable test forces a database constraint violation to exercise rollback.
 
 Retained inbox keys protect local effects, not arbitrary external side effects. Attempt and inbox rows remain stored. A retention policy would need to cover the retry horizon and late requests because sender lease expiry does not cancel remote work.
 

@@ -77,7 +77,7 @@ def dispatcher():
                 emit('outbound_call', delivery_id=claim.id, claim_number=claim.claim_number)
                 result = send_once(client, claim, signing_keys)
                 emit('outbound_result', delivery_id=claim.id, claim_number=claim.claim_number,
-                     outcome=result.category, status=result.status)
+                     outcome=result.reason, status=result.status)
                 return result
             d = Dispatcher(conn, settings, executor, send, stop,
                            uniform=random.Random(int(os.environ['EXPERIMENT_SEED'])).uniform)
@@ -89,6 +89,8 @@ def dispatcher():
                 if time.monotonic() >= end:
                     raise TimeoutError('Dispatcher release missing')
                 stop.wait(0.01)
+            triggered = conn.execute('SELECT clock_timestamp() AS t').fetchone()['t']
+            emit('dispatcher_released', triggered_at=triggered.isoformat())
             d.run()
 
 

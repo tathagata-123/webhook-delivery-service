@@ -114,9 +114,19 @@ def save_trial(lab, extra):
         record['transition_counts']=dict(Counter(r['event'] for r in transitions))
         unhealthy={str(r['id']) for r in raw if r['tenant']=='alpha'}
         start,end=seconds(extra['outage_at']),seconds(extra['recovered_at'])
-        record['outage_receiver_requests']=sum(r['event']=='receiver_arrival' and r['delivery_id'] in unhealthy and
-                                               start<=seconds(r['at'])<end for r in receiver_log)
+        # The last release starts the cohort. The first was for warmup.
+        trigger=next(r['triggered_at'] for r in reversed(log) if r['event']=='dispatcher_released')
+        record['trigger_at']=trigger
+        record['trigger_lag_s']=seconds(trigger)-start
+        assert start<=seconds(trigger)<end, 'Dispatcher missed the outage'
+        decisions=[r for r in receiver_log if r['event']=='receiver_arrival']
+        record['receiver_decisions']=decisions
+        for r in decisions:
+            unavailable=r['delivery_id'] in unhealthy and start<=seconds(r['decided_at'])<end
+            assert r['simulated_status']==(503 if unavailable else 204)
+        record['outage_receiver_requests']=sum(r['simulated_status']==503 for r in decisions)
         record['failed_requests']=sum(r.get('status')==503 for r in results)
+        assert record['failed_requests']==record['outage_receiver_requests']>0
         record['outbound_results']=dict(Counter(r['outcome'] for r in results))
         record['outage_claims']=sum(r.get('event')=='claim' and r.get('delivery_id') in unhealthy and
                                     start<=seconds(r['at'])<end for r in log)

@@ -7,7 +7,7 @@ from uuid import UUID
 from fastapi import HTTPException
 
 from app.metrics import emit
-from app.policy import Outcome, decision
+from app.policy import INCONCLUSIVE, Outcome, decision
 
 
 def receipt(conn, event):
@@ -124,7 +124,7 @@ def finish(conn, delivery_id, claim_number, deadline, outcome, settings, uniform
         closed = conn.execute('''
             UPDATE attempts SET finished_at = clock_timestamp(), status = %s, outcome = %s
             WHERE delivery_id = %s AND claim_number = %s AND finished_at IS NULL
-        ''', (outcome.status, outcome.category, delivery_id, claim_number))
+        ''', (outcome.status, outcome.reason, delivery_id, claim_number))
         if closed.rowcount != 1:
             raise RuntimeError('Leased delivery has no open attempt')
     return state
@@ -133,7 +133,7 @@ def finish(conn, delivery_id, claim_number, deadline, outcome, settings, uniform
 def settle(conn, claim, outcome, settings, uniform=random.uniform):
     state = finish(conn, claim.id, claim.claim_number, claim.deadline, outcome, settings, uniform)
     emit('settlement' if state else 'stale_settlement', tenant_id=claim.tenant_id,
-         delivery_id=claim.id, claim_number=claim.claim_number, outcome=outcome.category, state=state)
+         delivery_id=claim.id, claim_number=claim.claim_number, outcome=outcome.reason, state=state)
     return state is not None
 
 
@@ -148,7 +148,7 @@ def sweep(conn, settings, uniform=random.uniform):
     for row in rows:
         if row['state'] == 'leased':
             state = finish(conn, row['id'], row['claim_count'], row['deadline'],
-                           Outcome('transient', 'lease_expired'), settings, uniform, expired=True)
+                           Outcome(INCONCLUSIVE, 'lease_expired'), settings, uniform, expired=True)
         else:
             # A single autocommit write. Ready expiry never creates or closes an attempt.
             result = conn.execute('''

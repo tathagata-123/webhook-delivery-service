@@ -21,12 +21,11 @@ CREATE TABLE arrivals (
 -- Only the isolated lab and tests configure faults.
 CREATE TABLE faults (
     endpoint_id uuid PRIMARY KEY,
-    statuses integer[] NOT NULL DEFAULT '{}' CHECK (
-        cardinality(statuses) <= 32 AND statuses <@ ARRAY[400,401,403,404,410,422,429,503]
-    ),
+    outage_start timestamptz NOT NULL,
+    outage_end timestamptz NOT NULL,
+    CHECK (isfinite(outage_start) AND outage_end BETWEEN outage_start AND outage_start + interval '30 seconds'),
     slow_headers double precision NOT NULL DEFAULT 0 CHECK (slow_headers BETWEEN 0 AND 30),
     commit_delay double precision NOT NULL DEFAULT 0 CHECK (commit_delay BETWEEN 0 AND 30),
-    rollback_once boolean NOT NULL DEFAULT false,
     gate_once boolean NOT NULL DEFAULT false,
     gate_entered boolean NOT NULL DEFAULT false,
     released boolean NOT NULL DEFAULT false

@@ -9,15 +9,7 @@ from app.policy import Outcome
 
 def health(outcome: Outcome):
     """Responsiveness is separate from retry eligibility or delivery success."""
-    if outcome.status is not None and 100 <= outcome.status <= 599:
-        if outcome.kind == 'transient':
-            return 'failure'  # HTTP 408, 429, 5xx.
-        if outcome.kind in ('success', 'terminal'):
-            return 'healthy'  # Includes terminal HTTP 400 and redirects.
-    if outcome.category in ('connection_error', 'connection_interrupted', 'timeout'):
-        return 'failure'
-    # Configuration/TLS errors, lease expiry and unknown local outcomes are neutral.
-    return 'neutral'
+    return outcome.rule.health
 
 
 @dataclass

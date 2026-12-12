@@ -12,7 +12,7 @@ import pytest
 
 from app import queue_store
 from app.dispatcher import Dispatcher, open_scheduler
-from app.policy import Outcome, http_outcome
+from app.policy import INCONCLUSIVE, Outcome, http_outcome
 from tests.test_circuit_breaker import Clock
 from tests.test_intake import create, send
 from tests.test_scheduling import HeldExecutor
@@ -366,7 +366,7 @@ def test_single_probe_and_settlement_fencing(service, policy, probe_result):
         probe.set_exception(RuntimeError('private error'))
     else:
         outcome = {'healthy': http_outcome(204), 'terminal': http_outcome(400), 'failure': http_outcome(503),
-                   'neutral': Outcome('terminal', 'missing_secret'), 'stale': http_outcome(204)}[probe_result]
+                   'neutral': Outcome(INCONCLUSIVE, 'pool_timeout'), 'stale': http_outcome(204)}[probe_result]
         if probe_result == 'stale':
             expire(service, claim.id)
         probe.set_result(outcome)
@@ -446,7 +446,8 @@ def test_new_delivery_obeys_circuit_and_restart_resets_health(service):
     next(iter(d.pending)).set_result(http_outcome(503))
     d.step()
     dead = delivery(service, id)
-    assert dead['state'] == 'dead'
+    assert dead['state'] == 'dead' and dead['last_outcome'] == 'attempt_limit'
+    assert service.conn.execute('SELECT outcome FROM attempts').fetchone()['outcome'] == 'http_503'
     later = accept(service, key='later')
     before = delivery(service, later)
     assert before['state'] == 'ready' and before['endpoint_id'] == dead['endpoint_id']

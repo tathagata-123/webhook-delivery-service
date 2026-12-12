@@ -15,13 +15,13 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from psycopg.rows import dict_row
 
-from app.queue_store import claim_one, settle
+from app.queue_store import claim_one, settle, sweep
 from app.signing import signed_headers
 from app.worker import make_client, send_once
 from receiver.app import create_app
 from scripts.isolated import configure_fault, disposable_database
 from tests.test_intake import RAW, create
-from tests.test_queue import accept, delivery
+from tests.test_queue import accept, delivery, expire
 
 
 @pytest.fixture(scope='session')
@@ -59,9 +59,9 @@ def receiver(receiver_database, service, monkeypatch):
                 end = monotonic() + 5
                 while not server.started and monotonic() < end:
                     sleep(0.01)
-                assert server.started
+                assert server.started and client.get('/healthz').status_code == 200
                 yield SimpleNamespace(client=client, conn=conn, endpoint=endpoint, path=path, keys=keys,
-                                      secret=keys[service.alpha].encode(), url=receiver_database)
+                                      secret=keys[service.alpha].encode(), url=receiver_database, pool=app.state.pool)
         finally:
             server.should_exit = True
             thread.join(5)
@@ -86,7 +86,7 @@ def test_concurrent_duplicates_one_committed_effect(receiver):
     id = uuid4()
     barrier = Barrier(2)
     def send():
-        barrier.wait()
+        barrier.wait(timeout=3)
         return signed(receiver, id)
     with ThreadPoolExecutor(max_workers=2) as executor:
         futures = [executor.submit(send) for _ in range(2)]
@@ -95,10 +95,13 @@ def test_concurrent_duplicates_one_committed_effect(receiver):
 
 
 def test_rollback_after_inbox_insert_then_success(receiver):
-    configure_fault(receiver.conn, receiver.endpoint, rollback_once=True)
     id = uuid4()
-    assert signed(receiver, id).status_code == 503
-    assert observed(receiver) == {'inbox': 0, 'effects': 0, 'arrivals': 1}
+    receiver.conn.execute('ALTER TABLE business ADD CONSTRAINT fail_effect CHECK (effects = 0)')
+    try:
+        assert signed(receiver, id).status_code == 500
+        assert observed(receiver) == {'inbox': 0, 'effects': 0, 'arrivals': 1}
+    finally:
+        receiver.conn.execute('ALTER TABLE business DROP CONSTRAINT fail_effect')
     assert signed(receiver, id).status_code == 204
     assert observed(receiver) == {'inbox': 1, 'effects': 1, 'arrivals': 2}
 
@@ -131,27 +134,29 @@ def test_reject_tampering_before_verified_arrival(receiver, service):
     assert observed(receiver) == {'inbox': 0, 'effects': 0, 'arrivals': 0}
 
 
-def test_scripted_errors_precede_business_commit(receiver):
-    configure_fault(receiver.conn, receiver.endpoint, statuses=[429, 503, 400])
+def test_outage_precedes_business_and_preserves_one_shot(receiver):
+    window = configure_fault(receiver.conn, receiver.endpoint, outage_seconds=10, commit_delay=0.25)
     id = uuid4()
-    for status in (429, 503, 400):
-        response = signed(receiver, id)
-        assert response.status_code == status
-        assert observed(receiver)['inbox'] == observed(receiver)['effects'] == 0
-    assert signed(receiver, id).status_code == 204
-    assert observed(receiver) == {'inbox': 1, 'effects': 1, 'arrivals': 4}
+    for _ in range(2):
+        assert signed(receiver, id).status_code == 503
+    assert observed(receiver) == {'inbox': 0, 'effects': 0, 'arrivals': 2}
+    row = receiver.conn.execute('SELECT first_at, last_at FROM arrivals').fetchone()
+    assert window['outage_start'] <= row['first_at'] <= row['last_at'] < window['outage_end']
+    assert receiver.conn.execute('SELECT commit_delay FROM faults').fetchone()['commit_delay'] == 0.25
 
 
-def test_scripted_error_delays_headers_without_committing_business(receiver):
-    configure_fault(receiver.conn, receiver.endpoint, statuses=[503], slow_headers=0.2)
-    receiver.client.timeout = 0.04
+def test_slow_outage_holds_no_connection_and_recovers(receiver):
+    configure_fault(receiver.conn, receiver.endpoint, outage_seconds=10, slow_headers=0.25)
+    receiver.client.timeout = 0.05
     with pytest.raises(httpx.ReadTimeout):
         signed(receiver)
     assert observed(receiver) == {'inbox': 0, 'effects': 0, 'arrivals': 1}
-    # Waiting for headers holds no receiver transaction or connection.
+    stats = receiver.pool.get_stats()
+    assert stats['pool_available'] == stats['pool_size']
     assert receiver.conn.execute('''SELECT count(*) AS n FROM pg_stat_activity
         WHERE datname = current_database() AND state = 'idle in transaction'
     ''').fetchone()['n'] == 0
+    receiver.conn.execute('UPDATE faults SET outage_end = clock_timestamp()')
     receiver.client.timeout = 1
     assert signed(receiver).status_code == 204
     assert observed(receiver) == {'inbox': 1, 'effects': 1, 'arrivals': 2}
@@ -160,10 +165,10 @@ def test_scripted_error_delays_headers_without_committing_business(receiver):
 def test_faults_only_through_isolated_sql_and_default_off(receiver, monkeypatch):
     from fastapi.testclient import TestClient
     assert receiver.client.post('/_local/faults/' + receiver.endpoint, json={}).status_code == 404
-    for params in ({'statuses': [503] * 33}, {'slow_headers': 31}, {'statuses': [204]}):
+    for params in ({'outage_seconds': -1}, {'outage_seconds': 31}, {'slow_headers': 31}, {'commit_delay': 31}):
         with pytest.raises(psycopg.errors.CheckViolation):
             configure_fault(receiver.conn, receiver.endpoint, **params)
-    configure_fault(receiver.conn, receiver.endpoint, statuses=[503])
+    configure_fault(receiver.conn, receiver.endpoint, outage_seconds=10)
     monkeypatch.delenv('RECEIVER_FAULTS', raising=False)
     with TestClient(create_app(receiver.keys, receiver.url)) as client:
         headers = signed_headers(receiver.secret, int(time()), receiver.path, receiver.endpoint, uuid4(), RAW)
@@ -173,10 +178,12 @@ def test_faults_only_through_isolated_sql_and_default_off(receiver, monkeypatch)
         create_app(receiver.keys, receiver.url, faults_enabled=True)
 
 
-def test_one_shot_gate_is_externally_observable_and_releasable(receiver):
+def test_gate_after_commit_and_expired_return(receiver, service, conn, settings):
+    id = accept(service)
+    claim = claim_one(conn, settings)
     configure_fault(receiver.conn, receiver.endpoint, gate_once=True)
-    with ThreadPoolExecutor(max_workers=1) as executor:
-        pending = executor.submit(signed, receiver)
+    with ThreadPoolExecutor(max_workers=1) as executor, make_client(1) as client:
+        pending = executor.submit(send_once, client, claim, receiver.keys)
         end = monotonic() + 2
         entered = False
         while monotonic() < end:
@@ -186,10 +193,17 @@ def test_one_shot_gate_is_externally_observable_and_releasable(receiver):
             sleep(0.01)
         try:
             assert entered and not pending.done() and observed(receiver)['effects'] == 1
+            expire(service, id)
+            assert sweep(conn, settings, lambda *_: 0) == 1
         finally:
             configure_fault(receiver.conn, receiver.endpoint, release=True)
-        assert pending.result(timeout=2).status_code == 204
-    assert signed(receiver).status_code == 204  # Gate was consumed exactly once.
+        late = pending.result(timeout=2)
+        assert late.status == 204 and not settle(conn, claim, late, settings)
+        retry = claim_one(conn, settings)
+        assert retry.id == claim.id and retry.claim_number == 2
+        assert settle(conn, retry, send_once(client, retry, receiver.keys), settings)
+        assert delivery(service, id)['state'] == 'succeeded'
+    assert observed(receiver) == {'inbox': 1, 'effects': 1, 'arrivals': 2}
 
 
 @pytest.mark.parametrize('max_claims', [1, 2])
@@ -202,7 +216,7 @@ def test_lost_reply_respects_budget_and_keeps_one_effect(service, receiver, max_
     configure_fault(receiver.conn, receiver.endpoint, commit_delay=0.25)
     with httpx.Client(timeout=0.05, trust_env=False) as client:
         outcome = send_once(client, old, receiver.keys)
-    assert outcome.category == 'timeout'
+    assert outcome.reason == 'timeout'
     assert settle(service.conn, old, outcome, settings, uniform=lambda *_: 0)
     assert observed(receiver) == {'inbox': 1, 'effects': 1, 'arrivals': 1}
     row = delivery(service, id)
@@ -218,14 +232,6 @@ def test_lost_reply_respects_budget_and_keeps_one_effect(service, receiver, max_
         assert settle(service.conn, new, send_once(client, new, receiver.keys), settings)
     assert delivery(service, id)['state'] == 'succeeded'
     assert observed(receiver) == {'inbox': 1, 'effects': 1, 'arrivals': 2}
-
-
-def test_slow_headers_keep_remote_work_after_timeout(receiver):
-    configure_fault(receiver.conn, receiver.endpoint, slow_headers=0.15)
-    receiver.client.timeout = 0.03
-    with pytest.raises(httpx.ReadTimeout):
-        signed(receiver)
-    assert observed(receiver)['effects'] == 1
 
 
 def test_initialize_restricted_roles_repeat_safely(service, receiver_database, monkeypatch):
@@ -259,6 +265,8 @@ def test_initialize_restricted_roles_repeat_safely(service, receiver_database, m
             with psycopg.connect(make_conninfo(receiver_database, user=roles[1],
                                                password='isolated-test-password'), autocommit=True) as conn:
                 assert conn.execute('SELECT count(*) FROM inbox').fetchone()[0] == 1
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    conn.execute('UPDATE faults SET released = true')
                 with pytest.raises(psycopg.errors.InsufficientPrivilege):
                     conn.execute('DELETE FROM inbox')
             runtime_url = make_conninfo(service.settings.database_url, user=roles[0], password='isolated-test-password')

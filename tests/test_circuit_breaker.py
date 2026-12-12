@@ -4,8 +4,8 @@ from uuid import UUID
 
 import pytest
 
-from app.circuit_breaker import Circuit, CircuitBreaker, health
-from app.policy import Outcome, http_outcome
+from app.circuit_breaker import Circuit, CircuitBreaker
+from app.policy import INCONCLUSIVE, Outcome, http_outcome
 from app.settings import Settings, load_settings
 
 
@@ -14,20 +14,6 @@ class Clock:
 
     def __call__(self):
         return self.now
-
-
-@pytest.mark.parametrize('status', [100, 204, 299, 301, 400, 408, 429, 500, 503, 599, 999])
-def test_http_health_reuses_policy(status):
-    expected = 'failure' if status in (408, 429) or 500 <= status <= 599 else 'healthy'
-    assert health(http_outcome(status)) == ('neutral' if status == 999 else expected)
-
-
-@pytest.mark.parametrize('category,expected', [
-    ('connection_error', 'failure'), ('connection_interrupted', 'failure'), ('timeout', 'failure'),
-    ('missing_secret', 'neutral'), ('invalid_destination', 'neutral'), ('tls_certificate', 'neutral'),
-    ('lease_expired', 'neutral'), ('unexpected_local_error', 'neutral')])
-def test_non_http_health(category, expected):
-    assert health(Outcome('transient', category)) == expected
 
 
 def test_transitions_independence_and_transition_logs(capsys):
@@ -40,7 +26,7 @@ def test_transitions_independence_and_transition_logs(capsys):
     breaker.record(alpha, http_outcome(503))
     circuit = breaker.circuits[alpha]
     assert (circuit.state, circuit.failures) == ('CLOSED', 1)
-    breaker.record(alpha, Outcome('terminal', 'tls_certificate'))
+    breaker.record(alpha, http_outcome(101))
     assert circuit.failures == 1
     breaker.record(alpha, http_outcome(400))
     assert circuit.failures == 0
@@ -81,7 +67,7 @@ def test_inconclusive_probe_reopens_without_changing_failure_count(reason):
     clock.now += 30
     breaker.submitted(endpoint)
     if reason == 'neutral_outcome':
-        breaker.record(endpoint, Outcome('terminal', 'missing_secret'))
+        breaker.record(endpoint, Outcome(INCONCLUSIVE, 'pool_timeout'))
     else:
         breaker.inconclusive(endpoint, reason)
     assert breaker.circuits[endpoint] == Circuit('OPEN', 1, 160)
