@@ -263,8 +263,10 @@ def reliability(args, kind):
         extra = {}
         if kind == 'crash':
             lab.until(lambda: lab.rc.execute('SELECT gate_entered FROM faults').fetchone()['gate_entered'], 10)
-            old = lab.conn.execute('SELECT id,generation,claim_count,lease_until,state FROM deliveries').fetchone()
-            assert old['state']=='leased' and old['generation']==1
+            old = lab.conn.execute('''SELECT d.id,d.claim_count,d.lease_until,d.state,a.claim_number
+                FROM deliveries d JOIN attempts a ON a.delivery_id=d.id AND a.claim_number=d.claim_count
+                WHERE a.finished_at IS NULL''').fetchone()
+            assert old['state']=='leased' and old['claim_number']==1
             extra.update(before_crash=old, crash_at=lab.now())
             lab.stop('dispatcher', kill=True)
             lab.fault(endpoint, release=True)
@@ -273,9 +275,11 @@ def reliability(args, kind):
             lab.release = initial_release
         lab.drain()
         row = lab.conn.execute('SELECT * FROM deliveries').fetchone()
-        attempts = lab.conn.execute('SELECT * FROM attempts ORDER BY generation').fetchall()
+        attempts = lab.conn.execute('SELECT * FROM attempts ORDER BY claim_number').fetchall()
         arrivals = lab.rc.execute('SELECT * FROM arrivals').fetchall()
-        assert row['state']=='succeeded' and row['generation']>=2
+        assert row['state']=='succeeded' and row['claim_count']==len(attempts)>=2
+        assert all(a['delivery_id']==row['id'] and a['claim_number']==n and a['finished_at']
+                   for n,a in enumerate(attempts,1))
         assert len(arrivals)==1 and arrivals[0]['requests']>=2
         assert lab.rc.execute('SELECT count(*) AS n FROM inbox').fetchone()['n']==1
         assert lab.rc.execute('SELECT sum(effects) AS n FROM business').fetchone()['n']==1
@@ -284,6 +288,8 @@ def reliability(args, kind):
                      receiver_timeline=lab.events('receiver'), sender_timeline=lab.events('dispatcher'))
         if kind=='crash':
             from datetime import datetime
+            assert old['id']==row['id'] and old['lease_until']==attempts[0]['lease_until']
+            assert attempts[1]['claimed_at']>=old['lease_until']
             extra.update(recovered_claim_at=attempts[1]['claimed_at'], success_at=row['terminal_at'],
                          recovery_from_restart_s=(row['terminal_at']-datetime.fromisoformat(extra['restart_at'])).total_seconds(),
                          recovery_after_expiry_s=(attempts[1]['claimed_at']-old['lease_until']).total_seconds())

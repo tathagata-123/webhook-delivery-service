@@ -25,10 +25,10 @@ def summary(conn, settings):
               AND deadline > clock_timestamp() AND claim_count < %s
         ''', (settings.max_claims,)).fetchone()
         latency = conn.execute('''
-            SELECT count(*) AS deliveries, avg(EXTRACT(EPOCH FROM first_claim - created_at)) AS first_claim_seconds,
-                   avg(EXTRACT(EPOCH FROM terminal_at - created_at)) AS completion_seconds
-            FROM deliveries d LEFT JOIN LATERAL
-              (SELECT min(claimed_at) AS first_claim FROM attempts WHERE delivery_id = d.id) a ON true
+            SELECT count(*) AS deliveries, avg(EXTRACT(EPOCH FROM a.claimed_at - e.accepted_at)) AS first_claim_seconds,
+                   avg(EXTRACT(EPOCH FROM d.terminal_at - e.accepted_at)) AS completion_seconds
+            FROM deliveries d JOIN events e ON e.id = d.event_id
+            LEFT JOIN attempts a ON a.delivery_id = d.id AND a.claim_number = 1
         ''').fetchone()
     return {'states': states, **due, **latency}
 

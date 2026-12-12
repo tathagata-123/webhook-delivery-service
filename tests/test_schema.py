@@ -24,13 +24,15 @@ def test_tenant_composite_foreign_keys(service):
     for tenant, endpoint in [(service.alpha, beta), (service.beta, beta)]:
         with pytest.raises(psycopg.errors.ForeignKeyViolation):
             service.conn.execute('''
-                INSERT INTO deliveries (id, tenant_id, event_id, endpoint_id, available_at, created_at, deadline)
-                VALUES (%s, %s, %s, %s, now(), now(), now() + interval '1 day')
+                INSERT INTO deliveries (id, tenant_id, event_id, endpoint_id, available_at, deadline)
+                VALUES (%s, %s, %s, %s, now(), now() + interval '1 day')
             ''', (uuid4(), tenant, event, endpoint))
 
 
 @pytest.mark.parametrize('assignment', ["state = 'unknown'", "state = 'leased'", "state = 'dead'",
-                                        "lease_until = now()", 'generation = -1',
+                                        "lease_until = now()", 'claim_count = -1',
+                                        "state = 'leased', lease_until = now()",
+                                        "deadline = available_at - interval '1 second'",
                                         "last_outcome = repeat('a', 257)"])
 def test_delivery_checks(service, assignment):
     create(service)
@@ -42,5 +44,8 @@ def test_delivery_checks(service, assignment):
 def test_indexes_present(service):
     rows = service.conn.execute("SELECT indexname FROM pg_indexes WHERE schemaname = 'public'").fetchall()
     indexes = {row['indexname'] for row in rows}
-    assert {'ready_global', 'ready_tenant', 'expired_leases', 'ready_deadlines',
-            'outstanding_tenant', 'event_deliveries'} <= indexes
+    assert {'ready_global', 'ready_tenant', 'expired_leases', 'outstanding_tenant'} <= indexes
+    assert not {'ready_deadlines', 'event_deliveries'} & indexes
+    key = service.conn.execute("SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint "
+                               "WHERE conrelid = 'attempts'::regclass AND contype = 'p'").fetchone()
+    assert key['def'] == 'PRIMARY KEY (delivery_id, claim_number)'

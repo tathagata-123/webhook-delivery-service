@@ -9,7 +9,7 @@ from app.queue_store import Claim
 from app.worker import send_once
 
 
-CLAIM = Claim(UUID(int=1), UUID(int=2), UUID(int=3), 1, 1,
+CLAIM = Claim(UUID(int=1), UUID(int=2), UUID(int=3), 1,
               datetime.now(timezone.utc), f'http://receiver:9000/hooks/{UUID(int=2)}/orders',
               b'{ "type": "order_created" }\n')
 KEYS = {str(CLAIM.tenant_id): 'secret'}

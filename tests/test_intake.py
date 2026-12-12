@@ -11,6 +11,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api import create_app
+from app.policy import http_outcome
+from app.queue_store import claim_one, settle
 
 
 RAW = b'{ "type": "order_created", "n": 1 }\n'
@@ -73,9 +75,10 @@ def test_receipt_exact_bytes_and_duplicate_at_capacity_after_registration(servic
     assert all(d['state'] == 'ready' and d['claim_count'] == 0 for d in destinations)
     delivery_id = first.json()['deliveries'][0]['delivery_id']
     detail = service.client.get('/v1/deliveries/' + delivery_id, headers=headers(service)).json()
-    assert set(detail) == {'id', 'event_id', 'endpoint_id', 'state', 'claim_count', 'created_at',
-                           'available_at', 'deadline', 'lease_until', 'terminal_at', 'last_status', 'last_outcome'}
+    assert set(detail) == {'id', 'event_id', 'endpoint_id', 'state', 'claim_count', 'accepted_at',
+                           'available_at', 'deadline', 'lease_until', 'terminal_at', 'status', 'last_outcome'}
     assert (detail['state'], detail['claim_count']) == ('ready', 0)
+    assert detail['accepted_at'] == first.json()['accepted_at'] and detail['status'] is None
     assert detail['id'] == delivery_id and detail['event_id'] == first.json()['event_id']
     assert detail['endpoint_id'] == destinations[0]['endpoint_id']
 
@@ -169,20 +172,17 @@ def test_final_slot_contention(service, global_limit):
     assert counts(service) == {'events': 1, 'deliveries': 1, 'attempts': 0}
 
 
-def test_delayed_ready_and_leased_count_toward_capacity(service):
+def test_delayed_ready_and_leased_count_toward_capacity(service, conn, settings):
     create(service)
     create(service, 'backup')
     send(service)
-    service.conn.execute('UPDATE tenants SET backlog_cap = 3')
-    service.conn.execute("UPDATE deliveries SET available_at = clock_timestamp() + interval '1 day'")
-    service.conn.execute('''
-        UPDATE deliveries SET state = 'leased', generation = 1, claim_count = 1,
-                              lease_until = clock_timestamp() + interval '1 minute'
-        WHERE id = (SELECT id FROM deliveries LIMIT 1)
-    ''')
+    conn.execute('UPDATE tenants SET backlog_cap = 3')
+    leased = claim_one(conn, settings)
+    retry = claim_one(conn, settings)
+    assert settle(conn, retry, http_outcome(503, '60'), settings)
     assert send(service, key='second').status_code == 429
     assert counts(service)['deliveries'] == 2
-    service.conn.execute("UPDATE deliveries SET state = 'dead', terminal_at = clock_timestamp(), lease_until = NULL")
+    assert settle(conn, leased, http_outcome(400), settings)
     assert send(service, key='second').status_code == 202
 
 

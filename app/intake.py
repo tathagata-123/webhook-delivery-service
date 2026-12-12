@@ -96,10 +96,10 @@ def publish(pool, settings, tenant_id, key, raw, body):
             VALUES (gen_random_uuid(), %s, %s, %s, %s) RETURNING id, tenant_id, accepted_at
         ''', (tenant_id, key, raw, now)).fetchone()
         deliveries = conn.execute('''
-            INSERT INTO deliveries (id, tenant_id, event_id, endpoint_id, available_at, created_at, deadline)
-            SELECT gen_random_uuid(), %s, %s, endpoint_id, %s, %s, %s
+            INSERT INTO deliveries (id, tenant_id, event_id, endpoint_id, available_at, deadline)
+            SELECT gen_random_uuid(), %s, %s, endpoint_id, %s, %s
             FROM unnest(%s::uuid[]) AS endpoint_id
-        ''', (tenant_id, event['id'], now, now, now + timedelta(seconds=settings.delivery_lifetime),
+        ''', (tenant_id, event['id'], now, now + timedelta(seconds=settings.delivery_lifetime),
               [row['id'] for row in endpoints]))
         if deliveries.rowcount != len(endpoints):
             reject(503, 'incomplete_fanout')

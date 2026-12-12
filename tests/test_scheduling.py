@@ -54,7 +54,7 @@ def test_deterministic_trace_and_idle_wrap(service, policy):
     service.conn.execute('UPDATE deliveries SET available_at = clock_timestamp() WHERE id = %s', (one,))
     d.step()
     future, retry = next(iter(d.pending.items()))
-    assert retry.id == claim.id and retry.generation == 2
+    assert retry.id == claim.id and retry.claim_number == 2
     future.set_result(http_outcome(204))
     d.step()
 

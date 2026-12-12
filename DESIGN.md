@@ -10,7 +10,7 @@ The service uses one active scheduler, direct SQL and short transactions. Postgr
 | `app/api.py` | `AdmissionLimit`, `authenticate`, `read_object`, `create_app` | HTTP admission, identity, bounded raw JSON and route validation |
 | `app/db.py` | `make_pool` | Bounded psycopg connections with statement/lock/pool timeouts |
 | `app/intake.py` | `create_endpoint`, `publish`, `admission` | Atomic provisioning, routing, admission and receipt acceptance |
-| `app/queue_store.py` | `claim_one`, `finish_locked`, `settle`, `sweep`, status/receipt readers | Durable queue transitions, ownership checks and tenant-scoped status |
+| `app/queue_store.py` | `claim_one`, `finish`, `settle`, `sweep`, status/receipt readers | Durable queue transitions, ownership checks and tenant-scoped status |
 | `app/dispatcher.py` | `open_scheduler`, `Dispatcher.claim_next`, `step`, `run` | Single scheduler session, FIFO/fair selection and physical worker accounting |
 | `app/worker.py` | `make_client`, `send_once` | One outbound request, no SQL or transport retries |
 | `app/policy.py` | `http_outcome`, `retry_after_at`, `decision` | Retry classification, deadlines, budgets, jitter and Retry-After |
@@ -37,22 +37,22 @@ Endpoint creation and publication each fetch the singleton in a separate locking
 | Operation | Locks/writes | Commit boundary |
 |---|---|---|
 | Create/publish | Admission guard; endpoint/subscription or event/delivery/token writes | Before HTTP receipt |
-| Claim | One ready delivery row via `FOR UPDATE SKIP LOCKED`; delivery and attempt | Before submitting any HTTP work |
-| Settle/recover | One delivery row; fenced delivery and corresponding attempt closure | Before health state is updated |
+| Claim | Conditional ready-to-leased update and one attempt insert | Before submitting any HTTP work |
+| Settle/recover | Conditional delivery update and matching open attempt closure | Before any health signal from settlement |
 | Receiver arrival | Arrival counter and bounded fault-row consumption | Before business processing |
 | Receiver effect | Unique inbox insert and business increment | Before success headers, gate or post-commit delay |
 
-Publication holds the admission guard while adding new deliveries. Only the scheduler locks existing delivery rows during normal operation. Terminal transitions release backlog. There is no outbound HTTP or intentional sleep inside a sender transaction. Receiver fault waits also release database connections first.
+Publication holds the admission guard while adding new deliveries. Tenant, event and endpoint foreign keys check those parents. Only an attempt references an existing delivery, and the scheduler inserts it in the same transaction as the parent update. The schema has no custom triggers or cascading writes. Terminal transitions release backlog. There is no outbound HTTP or intentional sleep inside a sender transaction. Receiver fault waits also release database connections first.
 
-Each tenant has unique idempotency keys and each event has unique destinations. Attempt generations and claim numbers are each unique within a delivery. Composite tenant foreign keys protect event and endpoint relationships. Delivery checks align state with lease/terminal timestamps. The sender runtime role has only SELECT and INSERT on events, endpoints and subscriptions. It can lock the guard and debit tenants. The API and dispatcher share that role. Dispatcher ownership of updates to existing deliveries is a code rule. The receiver runtime role uses a separate database. SQL values are parameterized; dynamic identifiers in provisioning use `psycopg.sql`.
+Each tenant has unique idempotency keys and each event has unique destinations. Composite tenant foreign keys protect event and endpoint relationships. Delivery checks align state with lease and terminal timestamps. The sender runtime role has only SELECT and INSERT on events, endpoints and subscriptions. It can lock the guard, debit tenants and insert or update deliveries and attempts. The API and dispatcher share that role. Dispatcher ownership of updates to existing deliveries is a code rule. The receiver runtime role uses a separate database.
 
-Partial `ready_global` and `ready_tenant` indexes support ordering; `expired_leases` and `ready_deadlines` support sweeping; `outstanding_tenant` supports admission counts and `event_deliveries` supports receipts.
+The partial indexes `ready_global` and `ready_tenant` support FIFO and tenant-ordered selection. `expired_leases` indexes the leased subset for recovery and the inherited-lease check. `outstanding_tenant` supports admission counts and the bounded sweep. In an offline plan with 20,000 terminal and 2,000 outstanding rows, PostgreSQL scanned that outstanding index and used a top-100 sort on `COALESCE(lease_until, deadline), id`. A separate ready-deadline index could supply neither that order nor the exhausted-claim condition. The unique `(event_id, endpoint_id)` index also serves receipt lookup and ordering.
 
-Each tenant-scoped status request uses one SQL statement, so the state, claim count and last decision share one READ COMMITTED snapshot. Event status includes the current state of each destination in receipt order. Publication receipts contain only immutable identity, destination and acceptance data.
+Each tenant-scoped status request uses one SQL statement. Age starts at `events.accepted_at`. HTTP `status` comes from the attempt matching the delivery's current count and can be null, including while leased. `last_outcome` holds the last queue decision. Publication receipts contain only immutable identity, destination and acceptance data.
 
 ## Scheduler and worker interaction
 
-`open_scheduler` holds a dedicated autocommit session advisory lock for the entire dispatcher lifetime. Connection loss is fatal: stop claiming, observe existing futures, then exit. There is no silent reconnection that could overlap another dispatcher.
+`open_scheduler` takes session advisory lock `846237190214` on a dedicated autocommit connection. The scheduler completes each queue transaction before starting another. On connection loss it stops claiming, observes existing futures without settling them and exits without reconnecting. **Wait for the old process to exit before restarting.** Losing the database session can release the advisory lock while old HTTP calls are still running.
 
 The scheduler thread alone owns the bounded future map. Before each new claim it computes saturated tenants/endpoints and active delivery IDs from **physical pending futures**. It applies these filters in SQL before ordering; a blocked old endpoint cannot hide eligible later work. Expired-but-still-running futures continue consuming global, tenant and endpoint capacity. The same delivery cannot be resubmitted while its old local future exists.
 
@@ -64,13 +64,15 @@ The API pool has at most four connections and 16 waiting operations; admission m
 
 ## Claims, settlement and crash recovery
 
-A claim locks a ready due row, rechecks deadline/budget using `clock_timestamp()`, increments `generation` and `claim_count`, sets a lease and inserts its attempt in one transaction. A confirmed claim does **not** prove an HTTP request was sent. `attempts.started_at` is reserved and remains NULL; experiments instrument outbound calls separately.
+Only the scheduler updates existing queue rows. Intake inserts new deliveries. The status API, metrics and experiment observers use plain reads. HTTP workers return outcomes to the scheduler. Queue fixtures and schema maintenance run offline. This excludes concurrent admin writes, locking reads of queue rows, DDL and overlapping restarts. The queue transitions rely on the row locks taken by their writes.
 
-Settlement locks the row and requires `state=leased`, the same generation, and `lease_until > clock_timestamp()` at the UPDATE. Time at the actual update matters: a finalizer that started before expiry but waited for a lock must still be rejected. The delivery transition and closing exactly one open attempt commit together. A failed fence changes neither the delivery nor its attempt.
+**Lock-wait counterexample.** Suppose another session holds `SELECT ... FOR UPDATE` on a leased delivery. A conditional update can evaluate the lease while it is live, wait for that unchanged row, then write after expiry without evaluating the predicate again. Supporting such a holder would require locking that row first and checking fresh wall time after the wait. The advisory lock alone cannot exclude an administrator.
 
-The bounded sweeper discovers expired leases or exhausted/overdue ready work, then rechecks each under a row lock. Expiry is a transient `lease_expired` outcome, subject to the same retry budget/deadline. Recovery preserves logical delivery identity and any later claim increments generation. The original worker's late result cannot settle after expiry or after a newer claim.
+After selecting the oldest eligible row, `claim_one` rechecks ready state, due time, deadline and remaining budget using a fresh database clock sample in the update. The returned count, claim time and lease create exactly one attempt. Its primary key is `(delivery_id, claim_number)`. The count starts at zero and increases once per committed claim, including a crash before submission. Experiments record outbound calls separately.
 
-The crash experiment kills the dispatcher after the receiver commits an effect; PostgreSQL and the receiver continue running. Recovery produces a duplicate request and one committed effect. Separate PostgreSQL tests verify stale-result fencing after a newer generation is claimed, and budget exhaustion when a crash leaves a final claim unsent.
+`finish` uses the immutable deadline and claim number from the claim or sweep candidate. Both paths update a leased delivery by ID. Matching `claim_count` identifies the corresponding history row. Settlement requires `lease_until > clock_timestamp()` at the write. Recovery requires `<=` and applies the same retry policy to `lease_expired`. A zero-row update leaves history untouched. Otherwise exactly one matching attempt with `finished_at IS NULL` must close or the transaction rolls back. The attempt records the observed outcome and HTTP status even when the delivery ends for a different reason, such as budget exhaustion.
+
+The sweep rechecks overdue or exhausted ready rows in a single conditional write without creating attempts. It never releases a future or changes circuit health. The crash trial kills the dispatcher after the receiver commits, waits for process exit and restarts against the same durable history. The next claim retains the delivery ID, so the receiver can recognize the duplicate.
 
 ## Retry policy and deadlines
 

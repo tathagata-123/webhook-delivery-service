@@ -52,43 +52,35 @@ CREATE TABLE deliveries (
     endpoint_id uuid NOT NULL,
     state text NOT NULL DEFAULT 'ready' CHECK (state IN ('ready', 'leased', 'succeeded', 'dead')),
     available_at timestamptz NOT NULL,
-    created_at timestamptz NOT NULL,
-    generation bigint NOT NULL DEFAULT 0 CHECK (generation >= 0),
-    claim_count integer NOT NULL DEFAULT 0 CHECK (claim_count >= 0 AND claim_count <= generation),
+    claim_count integer NOT NULL DEFAULT 0 CHECK (claim_count >= 0),
     deadline timestamptz NOT NULL,
     lease_until timestamptz,
     terminal_at timestamptz,
     last_outcome text CHECK (length(last_outcome) <= 256),
-    last_status integer CHECK (last_status BETWEEN 100 AND 599),
     FOREIGN KEY (tenant_id, event_id) REFERENCES events(tenant_id, id),
     FOREIGN KEY (tenant_id, endpoint_id) REFERENCES endpoints(tenant_id, id),
     UNIQUE (event_id, endpoint_id),
-    CHECK (deadline >= created_at),
+    -- Before the first claim, available_at is the event's acceptance time.
+    CHECK (claim_count > 0 OR deadline >= available_at),
     CHECK ((state = 'leased') = (lease_until IS NOT NULL)),
     CHECK ((state IN ('succeeded', 'dead')) = (terminal_at IS NOT NULL)),
-    CHECK (state <> 'leased' OR (generation > 0 AND claim_count > 0))
+    CHECK (state <> 'leased' OR claim_count > 0)
 );
 
 CREATE TABLE attempts (
     delivery_id uuid NOT NULL REFERENCES deliveries(id),
-    generation bigint NOT NULL CHECK (generation >= 1),
     claim_number integer NOT NULL CHECK (claim_number >= 1),
     claimed_at timestamptz NOT NULL,
     lease_until timestamptz NOT NULL,
-    started_at timestamptz,
     finished_at timestamptz,
     status integer CHECK (status BETWEEN 100 AND 599),
     outcome text CHECK (length(outcome) <= 256),
-    PRIMARY KEY (delivery_id, generation),
-    UNIQUE (delivery_id, claim_number),
+    PRIMARY KEY (delivery_id, claim_number),
     CHECK (lease_until >= claimed_at),
-    CHECK (started_at IS NULL OR started_at >= claimed_at),
     CHECK (finished_at IS NULL OR finished_at >= claimed_at)
 );
 
 CREATE INDEX ready_global ON deliveries (available_at, id) WHERE state = 'ready';
 CREATE INDEX ready_tenant ON deliveries (tenant_id, available_at, id) WHERE state = 'ready';
 CREATE INDEX expired_leases ON deliveries (lease_until, id) WHERE state = 'leased';
-CREATE INDEX ready_deadlines ON deliveries (deadline, id) WHERE state = 'ready';
 CREATE INDEX outstanding_tenant ON deliveries (tenant_id) WHERE state IN ('ready', 'leased');
-CREATE INDEX event_deliveries ON deliveries (tenant_id, event_id, endpoint_id);

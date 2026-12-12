@@ -24,10 +24,9 @@ def quantiles(values):
 
 def save_trial(lab, extra):
     rows=lab.conn.execute('''SELECT d.id,d.endpoint_id,t.name AS tenant,e.idempotency_key,
-        e.accepted_at,d.state,d.claim_count,d.generation,d.terminal_at,
-        a.first_claim,a.claims FROM deliveries d JOIN events e ON e.id=d.event_id
-        JOIN tenants t ON t.id=d.tenant_id LEFT JOIN LATERAL
-        (SELECT min(claimed_at) AS first_claim,count(*) AS claims FROM attempts WHERE delivery_id=d.id) a ON true
+        e.accepted_at,d.state,d.claim_count,d.terminal_at,a.claimed_at AS first_claim
+        FROM deliveries d JOIN events e ON e.id=d.event_id JOIN tenants t ON t.id=d.tenant_id
+        LEFT JOIN attempts a ON a.delivery_id=d.id AND a.claim_number=1
         WHERE e.idempotency_key NOT LIKE 'warmup-%' ORDER BY e.accepted_at,d.id''').fetchall()
     arrivals={str(r['delivery_id']):r for r in lab.rc.execute('SELECT * FROM arrivals')}
     ids={str(r['id']) for r in rows}
@@ -35,7 +34,13 @@ def save_trial(lab, extra):
     calls=[r for r in log if r.get('event')=='outbound_call' and r['delivery_id'] in ids]
     results=[r for r in log if r.get('event')=='outbound_result' and r['delivery_id'] in ids]
     receiver_log=[r for r in lab.events('receiver') if str(r.get('delivery_id')) in ids]
-    assert len(calls)==sum(r['claims'] for r in rows), 'Incomplete outbound instrumentation'
+    expected={(str(r['id']),n) for r in rows for n in range(1,r['claim_count']+1)}
+    assert len(calls)==len(expected) and {(r['delivery_id'],r['claim_number']) for r in calls}==expected
+    for attempt in lab.conn.execute('SELECT delivery_id,claim_number,finished_at FROM attempts'):
+        assert attempt['finished_at'], 'Open attempt after drain'
+        if str(attempt['delivery_id']) in ids:
+            expected.remove((str(attempt['delivery_id']),attempt['claim_number']))
+    assert not expected, 'Incomplete attempt history'
     assert sum(r['event']=='receiver_arrival' for r in receiver_log)==sum(
         arrivals.get(str(r['id']),{}).get('requests',0) for r in rows), 'Incomplete receiver instrumentation'
     owners={str(r['id']):r['tenant'] for r in rows}
@@ -44,7 +49,7 @@ def save_trial(lab, extra):
     for event in log:
         if event.get('event')=='dispatcher_ready':
             active.clear()  # A killed process no longer owns physical workers.
-        identity=(event.get('delivery_id'),event.get('generation'))
+        identity=(event.get('delivery_id'),event.get('claim_number'))
         if identity[0] not in owners:
             continue
         if event['event']=='outbound_call':
@@ -52,7 +57,7 @@ def save_trial(lab, extra):
             for tenant,n in Counter(owners[delivery] for delivery,_ in active).items():
                 worker_peaks[tenant]=max(worker_peaks[tenant],n)
         elif event['event']=='outbound_result':
-            active.discard(identity)
+            active.remove(identity)
     raw=[]
     for r in rows:
         raw.append({**r,'receiver_requests':arrivals.get(str(r['id']),{}).get('requests',0),
@@ -74,10 +79,10 @@ def save_trial(lab, extra):
             'first_claim_s':quantiles([r['first_claim_s'] for r in cohort if r['first_claim_s'] is not None]),
             'release_wait_s':quantiles([r['release_wait_s'] for r in cohort if r['release_wait_s'] is not None]),
             'throughput_s':len(success)/duration,'measurement_seconds':duration,
-            'claims':sum(r['claims'] for r in cohort),'receiver_requests':sum(r['receiver_requests'] for r in cohort),
+            'claims':sum(r['claim_count'] for r in cohort),'receiver_requests':sum(r['receiver_requests'] for r in cohort),
             'outbound_calls':sum(r['delivery_id'] in tenant_ids for r in calls),
             'peak_outbound_workers':worker_peaks[tenant],
-            'claim_amplification':sum(r['claims'] for r in cohort)/len(cohort),
+            'claim_amplification':sum(r['claim_count'] for r in cohort)/len(cohort),
             'request_amplification':sum(r['receiver_requests'] for r in cohort)/len(cohort),
             'oldest_due_s':max([float(t['oldest']) for s in lab.samples for t in s['tenants'] if t['name']==tenant] or [0]),
             'peak_backlog':max([t['outstanding'] for s in lab.samples for t in s['tenants'] if t['name']==tenant] or [0])}
@@ -220,7 +225,7 @@ def report(root):
         lines.append(f'- Outage arrival reduction: median {statistics.median(circuit_reductions):.1f}%, range {min(circuit_reductions):.1f}–{max(circuit_reductions):.1f}%.')
     for r in records:
         if r['name']=='crash':
-            lines+=['',f"SIGKILL recovery: same delivery ID, generation 1 → 2, {r['recovery_from_restart_s']:.3f}s restart-to-success; "
+            lines+=['',f"SIGKILL recovery: same delivery ID, claim 1 → 2, {r['recovery_from_restart_s']:.3f}s restart-to-success; "
                        f"{r['recovery_after_expiry_s']:.3f}s expiry-to-reclaim. One receiver business effect."]
         if r['name']=='duplicate':
             lines+=['','Lost response: actual six-second post-commit response delay exceeded the five-second read timeout; '
@@ -241,7 +246,7 @@ def report(root):
         'Fair scheduling distributes new opportunities and cannot preempt active HTTP requests. Circuit state is local to one dispatcher; '
         'cooldown saves failed work but delays recovery detection. Receiver arrival logs are verified requests; outbound-call instrumentation is '
         'a sender observation, and a claim alone proves neither. Receiver business totals include the two healthy warmups in circuit trials.','',
-        'The full suite separately exercises real PostgreSQL generation fencing, pre-send crash exhaustion, atomic admission races, '
+        'The full suite separately exercises PostgreSQL lease and attempt checks, pre-send crash exhaustion, atomic admission races, '
         'terminal states, deadlines and expired-but-running worker accounting. '
         'A dispatcher kill alone is not evidence of stale-result fencing.']
     (root/'SUMMARY.md').write_text('\n'.join(lines)+'\n')

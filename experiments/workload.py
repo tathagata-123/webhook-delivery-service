@@ -74,9 +74,9 @@ def dispatcher():
     with open_scheduler(settings) as conn, make_client(settings.workers) as client:
         with ThreadPoolExecutor(max_workers=settings.workers) as executor:
             def send(claim):
-                emit('outbound_call', delivery_id=claim.id, generation=claim.generation)
+                emit('outbound_call', delivery_id=claim.id, claim_number=claim.claim_number)
                 result = send_once(client, claim, signing_keys)
-                emit('outbound_result', delivery_id=claim.id, generation=claim.generation,
+                emit('outbound_result', delivery_id=claim.id, claim_number=claim.claim_number,
                      outcome=result.category, status=result.status)
                 return result
             d = Dispatcher(conn, settings, executor, send, stop,

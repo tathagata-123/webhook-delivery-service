@@ -213,7 +213,7 @@ def test_lost_reply_respects_budget_and_keeps_one_effect(service, receiver, max_
     assert row['state'] == 'ready' and row['last_outcome'] == 'timeout'
     new = claim_one(service.conn, settings)
     assert new.id == old.id and new.endpoint_id == old.endpoint_id and new.raw_payload == old.raw_payload
-    assert new.generation == old.generation + 1 and new.claim_number == 2
+    assert (old.claim_number, new.claim_number) == (1, 2)
     with make_client(1) as client:
         assert settle(service.conn, new, send_once(client, new, receiver.keys), settings)
     assert delivery(service, id)['state'] == 'succeeded'

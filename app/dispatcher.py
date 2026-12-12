@@ -85,8 +85,8 @@ class Dispatcher:
             try:
                 outcome = future.result()
             except BaseException as exc:
-                log.error('Worker failed delivery=%s generation=%s exception=%s; lease retained',
-                          claim.id, claim.generation, type(exc).__name__)
+                log.error('Worker failed delivery=%s claim_number=%s exception=%s; lease retained',
+                          claim.id, claim.claim_number, type(exc).__name__)
                 if self.circuit_breaker is not None:
                     self.circuit_breaker.inconclusive(claim.endpoint_id, 'worker_exception')
             else:

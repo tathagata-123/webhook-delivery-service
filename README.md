@@ -13,7 +13,7 @@ flowchart LR
         A -->|Atomic event + matched deliveries| DB[(PostgreSQL durable queue)]
         DB <--> D[Single dispatcher\nFIFO or round-robin]
         D --> W[Bounded HTTP worker pool]
-        W -->|Result + generation fence| D
+        W -->|HTTP outcome| D
     end
     W -->|HMAC-signed HTTP| R[Destination receivers]
     subgraph Independent local simulator
@@ -28,7 +28,7 @@ The receiver is a cooperating example application, not part of the sender's deli
 
 - Tenant authentication, tenant-scoped reads and publishing idempotency; exact accepted payload bytes are retained.
 - Immutable event-type subscriptions and selective, transactional fan-out. A duplicate publication returns its original frozen receipt.
-- Durable queue, atomic leases, generation fencing, crash recovery, bounded retries, full-jitter exponential backoff and `Retry-After` support.
+- Durable queue, atomic lease and attempt updates, crash recovery, bounded retries, full-jitter exponential backoff and `Retry-After` support.
 - FIFO or tenant round-robin scheduling; bounded global, tenant and endpoint concurrency; token bucket rate limits and atomic backlog admission.
 - Optional endpoint circuit breakers with one recovery probe.
 - Tenant HMAC signatures over path, identity, timestamp and raw bytes, with receiver-side transactional inbox deduplication and one local business mutation per retained delivery identity.
@@ -45,7 +45,7 @@ stateDiagram-v2
     ready --> dead: deadline / exhausted budget
 ```
 
-`available_at` schedules automatic retries with the same delivery ID and payload. Each committed claim counts toward the delivery limit and increments the generation. Settlement requires that generation and an unexpired lease. The delivery deadline limits new starts without discarding success under a valid lease. Both `succeeded` and `dead` are final. Duplicate HTTP requests remain possible.
+`available_at` schedules automatic retries with the same delivery ID and payload. Each committed claim consumes one unit of the delivery budget and creates an attempt numbered from one. Settlement requires a live lease and the matching open attempt. The delivery deadline limits new starts without discarding success under a valid lease. Both `succeeded` and `dead` are final. Duplicate HTTP requests remain possible.
 
 ## Database design
 
@@ -54,7 +54,7 @@ stateDiagram-v2
 | `tenants`, `admission_guard` | Persisted quotas/token balances and one transaction serialization point |
 | `endpoints`, `subscriptions` | Tenant-created local receiver URLs and exact or wildcard subscriptions |
 | `events` | Original payload bytes, acceptance timestamp and unique tenant/idempotency key |
-| `deliveries` | Queue state, deadline, lease, claim count and generation for each matched destination |
+| `deliveries` | Queue state, deadline, lease, cumulative claim count and last decision for each matched destination |
 | `attempts` | One row per committed claim, including its lease and eventual outcome |
 
 Composite foreign keys prevent cross-tenant relationships. Partial indexes support ready work, expired leases and outstanding counts. Circuit state is process-local.
@@ -154,7 +154,7 @@ Each new event requires a matching `type` name. A wildcard is allowed only in a 
 
 A 202 receipt contains the acceptance time, event ID and delivery IDs ordered by endpoint ID. **If the response is lost or commit is uncertain, retry with the same tenant, key and exact bytes.** A committed event returns its original receipt even after destinations change. Changed bytes for an accepted key give 409.
 
-`GET /v1/events/{event_id}` returns current destination states. `GET /v1/deliveries/{delivery_id}` returns the delivery, event and endpoint IDs, state, claim count, timestamps and last decision. Each request reads one database snapshot. Both routes return 404 for unknown IDs and IDs belonging to another tenant.
+`GET /v1/events/{event_id}` returns current destination states. `GET /v1/deliveries/{delivery_id}` returns the delivery, event and endpoint IDs, state, claim count, timestamps and last decision. Both routes use the event's `accepted_at` and expose the latest attempt's HTTP `status` when available. An open attempt has null status. Each request reads one database snapshot. Both routes return 404 for unknown IDs and IDs belonging to another tenant.
 
 ## Experiments and measured results
 
@@ -173,7 +173,7 @@ The archived benchmark ran on an Apple M4 (10 logical CPUs, 16 GiB RAM), with la
 
 | Experiment | Actual benchmark observation |
 |---|---|
-| Dispatcher SIGKILL | Same delivery ID, generation 1 → 2; **1.974 s** restart-to-success; 2 arrivals, 1 effect |
+| Dispatcher SIGKILL | Same delivery ID, claim 1 → 2, **1.974 s** restart-to-success, 2 arrivals, 1 effect |
 | Lost response | Actual 6 s post-commit delay exceeded the 5 s read timeout; timeout → success, 2 arrivals, 1 inbox/effect |
 | FIFO → fair | Beta median trial p95 **20.783 → 10.398 s**; paired reduction median **50.0%**, range 45.7–50.7% |
 | Backpressure | Estimated saturated capacity **55.43/s**; 478 accepted, 185 global-backlog rejections; peak backlog **30/30**, workers **4/4**; all accepted work succeeded |
@@ -187,7 +187,7 @@ See [individual trials, median/range and stage rates](experiments/results/benchm
 
 ## Design limitations
 
-- One active dispatcher; a database advisory lock prevents a second instance. There is no distributed scheduler coordination or guaranteed delivery ordering.
+- Only the dispatcher holding the session advisory lock may change existing queue rows. Wait for the old process to exit before restarting. Keep administrative writes and locking reads offline. There is no distributed scheduler coordination or guaranteed delivery ordering.
 - PostgreSQL serves as storage and queue; serialized admission and SQL scheduling are deliberate simplicity trade-offs.
 - Retries and delivery deadlines are finite. Claims can be consumed before a request is sent. Recovery can produce duplicate HTTP requests.
 - Receiver deduplication prevents duplicate **local committed effects** for retained identities; it is not universal end-to-end exactly-once delivery.
