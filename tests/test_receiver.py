@@ -22,7 +22,6 @@ from app.signing import signed_headers
 from app.worker import send_once
 from receiver.app import create_app
 from tests.test_intake import RAW
-from tests.test_scheduling_replay import replay
 from tests.test_queue import accept, delivery
 
 
@@ -196,9 +195,10 @@ def test_one_shot_gate_is_externally_observable_and_releasable(receiver):
     assert signed(receiver).status_code == 204  # Gate was consumed exactly once.
 
 
-def test_lost_reply_replay_same_identity_one_effect(service, receiver):
+@pytest.mark.parametrize('max_claims', [1, 2])
+def test_lost_reply_respects_budget_and_keeps_one_effect(service, receiver, max_claims):
     id = accept(service)
-    settings = replace(service.settings, max_claims=1)
+    settings = replace(service.settings, max_claims=max_claims)
     old = claim_one(service.conn, settings)
     assert old.endpoint_id == receiver.binding.id
     old = replace(old, receiver_url=str(receiver.client.base_url.join('/alpha/primary')))
@@ -206,13 +206,17 @@ def test_lost_reply_replay_same_identity_one_effect(service, receiver):
     with httpx.Client(timeout=0.05, trust_env=False) as client:
         outcome = send_once(client, old, {old.secret_ref: receiver.secret})
     assert outcome.category == 'timeout'
-    assert settle(service.conn, old, outcome, settings)
-    assert delivery(service, id)['state'] == 'dead'
+    assert settle(service.conn, old, outcome, settings, uniform=lambda *_: 0)
     assert observed(receiver) == {'inbox': 1, 'effects': 1, 'arrivals': 1}
-    assert replay(service, id).status_code == 202
+    row = delivery(service, id)
+    if max_claims == 1:
+        assert row['state'] == 'dead' and row['last_outcome'] == 'attempt_limit'
+        assert claim_one(service.conn, settings) is None
+        return
+    assert row['state'] == 'ready' and row['last_outcome'] == 'timeout'
     new = claim_one(service.conn, settings)
     assert new.id == old.id and new.endpoint_id == old.endpoint_id and new.raw_payload == old.raw_payload
-    assert new.generation == old.generation + 1 and new.run == 2
+    assert new.generation == old.generation + 1 and new.claim_number == 2
     new = replace(new, receiver_url=old.receiver_url)
     with httpx.Client(timeout=1, trust_env=False) as client:
         assert settle(service.conn, new, send_once(client, new, {new.secret_ref: receiver.secret}), settings)
@@ -235,9 +239,9 @@ def test_initialize_restricted_roles_repeat_safely(service, receiver_database, m
     from psycopg.conninfo import conninfo_to_dict
     from tests.test_intake import headers
     prefix = 'test_' + uuid4().hex
-    roles = [prefix + suffix for suffix in ('_sender', '_receiver', '_reader')]
+    roles = [prefix + '_sender', prefix + '_receiver']
     variables = list(init_receiver.ROLES.values())
-    monkeypatch.setattr(init_receiver, 'ROLES', dict(zip(roles, variables)))
+    monkeypatch.setattr(init_receiver, 'ROLES', dict(zip(roles, variables, strict=True)))
     for variable in variables:
         monkeypatch.setenv(variable, 'isolated-test-password')
     monkeypatch.setenv('ADMIN_DATABASE_URL', service.settings.database_url)
@@ -252,11 +256,12 @@ def test_initialize_restricted_roles_repeat_safely(service, receiver_database, m
             assert observer.execute('SELECT endpoint_id, delivery_id FROM inbox').fetchone() == key
             with pytest.raises(psycopg.OperationalError):
                 psycopg.connect(make_conninfo(receiver_database, user=roles[0], password='isolated-test-password'))
-            for role in roles[1:]:
-                with psycopg.connect(make_conninfo(service.settings.database_url, user=role, password='isolated-test-password'), autocommit=True) as conn:
-                    with pytest.raises(psycopg.errors.InsufficientPrivilege):
-                        conn.execute('SELECT * FROM deliveries')
-            with psycopg.connect(make_conninfo(receiver_database, user=roles[2], password='isolated-test-password'), autocommit=True) as conn:
+            with psycopg.connect(make_conninfo(service.settings.database_url, user=roles[1],
+                                               password='isolated-test-password'), autocommit=True) as conn:
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    conn.execute('SELECT * FROM deliveries')
+            with psycopg.connect(make_conninfo(receiver_database, user=roles[1],
+                                               password='isolated-test-password'), autocommit=True) as conn:
                 assert conn.execute('SELECT count(*) FROM inbox').fetchone()[0] == 1
                 with pytest.raises(psycopg.errors.InsufficientPrivilege):
                     conn.execute('DELETE FROM inbox')

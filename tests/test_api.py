@@ -60,7 +60,7 @@ def test_valid_chunked_body_preserves_bytes(service):
     assert send(service).json() == response.json()
 
 
-def test_health_docs_and_pagination_bounds(service):
+def test_health_and_api_surface(service):
     assert service.client.get('/healthz').status_code == 200
     assert service.client.get('/readyz').status_code == 200
     assert service.client.get('/docs').status_code == 200
@@ -68,33 +68,12 @@ def test_health_docs_and_pagination_bounds(service):
     assert 'HTTPBearer' in schema['components']['securitySchemes']
     for path in ('events', 'endpoints'):
         assert 'requestBody' in schema['paths']['/v1/' + path]['post']
-    register(service)
-    delivery = send(service).json()['deliveries'][0]['delivery_id']
-    for query in ('limit=0', 'limit=101', 'after_generation=-1', 'after_run=-1'):
-        assert service.client.get(f'/v1/deliveries/{delivery}?{query}', headers=headers(service)).status_code == 422
-
-
-def test_attempt_and_replay_cursor_pages(service):
-    register(service)
-    delivery = send(service).json()['deliveries'][0]['delivery_id']
-    # Seed history directly so pagination is independent of delivery timing.
-    for n in range(1, 4):
-        service.conn.execute('''
-            INSERT INTO attempts (delivery_id, generation, run, claim_number, claimed_at, lease_until)
-            VALUES (%s, %s, %s, 1, clock_timestamp(), clock_timestamp() + interval '1 minute')
-        ''', (delivery, n, n))
-        service.conn.execute('''
-            INSERT INTO replays (delivery_id, from_run, to_run, operator, reason, replayed_at)
-            VALUES (%s, %s, %s, 'operator-id', 'test audit fixture', clock_timestamp())
-        ''', (delivery, n, n + 1))
-    first = service.client.get(f'/v1/deliveries/{delivery}?limit=2', headers=headers(service)).json()
-    assert [a['generation'] for a in first['attempts']] == [1, 2]
-    assert [r['from_run'] for r in first['replays']] == [1, 2]
-    assert first['next_generation'] == first['next_from_run'] == 2
-    second = service.client.get(f'/v1/deliveries/{delivery}?limit=2&after_generation=2&after_run=2', headers=headers(service)).json()
-    assert [a['generation'] for a in second['attempts']] == [3]
-    assert [r['from_run'] for r in second['replays']] == [3]
-    assert second['next_generation'] is second['next_from_run'] is None
+    assert set(schema['paths']) == {
+        '/healthz', '/readyz', '/v1/endpoints', '/v1/events',
+        '/v1/events/{event_id}', '/v1/deliveries/{delivery_id}'}
+    delivery = schema['paths']['/v1/deliveries/{delivery_id}']
+    assert set(delivery) == {'get'}
+    assert [p['name'] for p in delivery['get']['parameters']] == ['delivery_id']
 
 
 @pytest.mark.anyio
@@ -170,11 +149,12 @@ def test_registration_binding_cannot_drift(service):
     assert service.conn.execute('SELECT count(*) AS n FROM endpoints').fetchone()['n'] == 1
 
 
-def test_readiness_without_schema(service):
-    service.conn.execute('ALTER TABLE admission_guard RENAME TO saved_guard')
+@pytest.mark.parametrize('table', ['admission_guard', 'subscriptions'])
+def test_readiness_without_schema(service, table):
+    service.conn.execute(f'ALTER TABLE {table} RENAME TO saved_table')
     try:
         response = service.client.get('/readyz')
         assert response.status_code == 503
         assert response.json()['detail']['reason'] == 'schema_unavailable'
     finally:
-        service.conn.execute('ALTER TABLE saved_guard RENAME TO admission_guard')
+        service.conn.execute(f'ALTER TABLE saved_table RENAME TO {table}')

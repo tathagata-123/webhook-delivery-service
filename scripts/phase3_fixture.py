@@ -14,7 +14,7 @@ def main():
     env = root / 'phase3.env'
     if not env.exists():
         write_private(env, ''.join(name + '=' + secrets.token_hex(32) + '\n' for name in (
-            'SENDER_RUNTIME_PASSWORD', 'RECEIVER_PASSWORD', 'RECEIVER_READER_PASSWORD', 'RECEIVER_CONTROL_TOKEN')))
+            'SENDER_RUNTIME_PASSWORD', 'RECEIVER_PASSWORD', 'RECEIVER_CONTROL_TOKEN')))
     values = dict(line.split('=', 1) for line in env.read_text().splitlines())
     routes = {}
     signing = {}

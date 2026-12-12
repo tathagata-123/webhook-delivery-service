@@ -58,7 +58,6 @@ CREATE TABLE deliveries (
     available_at timestamptz NOT NULL,
     created_at timestamptz NOT NULL,
     generation bigint NOT NULL DEFAULT 0 CHECK (generation >= 0),
-    run integer NOT NULL DEFAULT 1 CHECK (run >= 1),
     claim_count integer NOT NULL DEFAULT 0 CHECK (claim_count >= 0 AND claim_count <= generation),
     deadline timestamptz NOT NULL,
     lease_until timestamptz,
@@ -77,7 +76,6 @@ CREATE TABLE deliveries (
 CREATE TABLE attempts (
     delivery_id uuid NOT NULL REFERENCES deliveries(id),
     generation bigint NOT NULL CHECK (generation >= 1),
-    run integer NOT NULL CHECK (run >= 1),
     claim_number integer NOT NULL CHECK (claim_number >= 1),
     claimed_at timestamptz NOT NULL,
     lease_until timestamptz NOT NULL,
@@ -86,20 +84,10 @@ CREATE TABLE attempts (
     status integer CHECK (status BETWEEN 100 AND 599),
     outcome text CHECK (length(outcome) <= 256),
     PRIMARY KEY (delivery_id, generation),
-    UNIQUE (delivery_id, run, claim_number),
+    UNIQUE (delivery_id, claim_number),
     CHECK (lease_until >= claimed_at),
     CHECK (started_at IS NULL OR started_at >= claimed_at),
     CHECK (finished_at IS NULL OR finished_at >= claimed_at)
-);
-
-CREATE TABLE replays (
-    delivery_id uuid NOT NULL REFERENCES deliveries(id),
-    from_run integer NOT NULL CHECK (from_run >= 1),
-    to_run integer NOT NULL CHECK (to_run = from_run + 1),
-    operator text NOT NULL CHECK (length(operator) BETWEEN 1 AND 128),
-    reason text NOT NULL CHECK (length(reason) BETWEEN 1 AND 256),
-    replayed_at timestamptz NOT NULL,
-    PRIMARY KEY (delivery_id, from_run)
 );
 
 CREATE INDEX ready_global ON deliveries (available_at, id) WHERE state = 'ready';

@@ -12,7 +12,7 @@ from app.worker import make_client, send_once
 from scripts.http_fixture import make_server
 
 
-CLAIM = Claim(UUID(int=1), UUID(int=2), UUID(int=3), 1, 1, 1,
+CLAIM = Claim(UUID(int=1), UUID(int=2), UUID(int=3), 1, 1,
               datetime.now(timezone.utc), 'https://example.test/hook', 'key', b'{ "raw": true }\n')
 
 

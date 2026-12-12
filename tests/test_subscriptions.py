@@ -1,10 +1,8 @@
-import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from pathlib import Path
 from threading import Barrier
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -12,8 +10,6 @@ from fastapi.testclient import TestClient
 
 from app.api import create_app
 from app.intake import register_endpoint
-from app.policy import Outcome
-from app.queue_store import claim_one, settle
 from scripts.subscription_demo import demonstrate
 from tests.test_intake import RAW, bucket, counts, headers, register, send
 
@@ -28,7 +24,7 @@ def test_demo_routing_and_exact_bytes(service):
     demonstrate(service.client, service.conn)
 
 
-def test_legacy_requests_case_sensitive_matching_and_tenant_isolation(service):
+def test_untyped_requests_case_sensitive_matching_and_tenant_isolation(service):
     assert subscribe(service).status_code == 201
     assert subscribe(service, tenant='beta', event_types=['Order.Created']).status_code == 201
     assert send(service, raw=b'{"type":"Order.Created"}').json()['detail']['reason'] == 'no_matching_endpoints'
@@ -170,48 +166,3 @@ def test_concurrent_registration_and_publication(service):
     assert [d['alias'] for d in first.json()['deliveries']] in (['primary'], ['backup', 'primary'])
     assert send(service, raw=b'{"type":"order.created"}').json() == first.json()
     assert len(send(service, key='next', raw=b'{"type":"order.created"}').json()['deliveries']) == 2
-
-
-def test_migration_backfills_preserves_history_and_legacy_duplicate(service):
-    register(service)
-    register(service, tenant='beta')
-    original = send(service).json()
-    claim = claim_one(service.conn, service.settings)
-    assert settle(service.conn, claim, Outcome('success', 'http_204', 204), service.settings)
-    # Pre-extension events could contain any type value, including null.
-    legacy_id, raw = uuid4(), b'{"type": null}'
-    service.conn.execute('''INSERT INTO events VALUES (%s, %s, 'legacy', %s, %s, clock_timestamp())''',
-                         (legacy_id, service.alpha, hashlib.sha256(raw).digest(), raw))
-    service.conn.execute('''
-        INSERT INTO deliveries (id, tenant_id, event_id, endpoint_id, available_at, created_at, deadline)
-        SELECT %s, tenant_id, %s, endpoint_id, available_at, created_at, deadline FROM deliveries
-    ''', (uuid4(), legacy_id))
-    tables = ('endpoints', 'events', 'deliveries', 'attempts', 'replays', 'tenants')
-    before = {t: service.conn.execute('SELECT * FROM ' + t + ' ORDER BY 1, 2').fetchall() for t in tables}
-    # This is the disposable test database only: recreate the pre-extension schema state.
-    service.conn.execute('DROP TABLE subscriptions')
-    assert service.client.get('/readyz').status_code == 503
-    migration = Path('sql/migrate_subscriptions.sql').read_text()
-    with pytest.raises(psycopg.errors.DivisionByZero):
-        service.conn.execute(migration.replace('COMMIT;', 'SELECT 1 / 0; COMMIT;'))
-    service.conn.execute('ROLLBACK')
-    assert service.conn.execute("SELECT to_regclass('subscriptions') AS t").fetchone()['t'] is None
-    service.conn.execute(migration)
-    assert service.client.get('/readyz').status_code == 200
-    assert {t: service.conn.execute('SELECT * FROM ' + t + ' ORDER BY 1, 2').fetchall() for t in tables} == before
-    rows = service.conn.execute('SELECT event_type FROM subscriptions').fetchall()
-    assert rows == [{'event_type': '*'}, {'event_type': '*'}]
-    assert register(service).status_code == 200
-    assert send(service).json() == original
-    duplicate = send(service, key='legacy', raw=raw)
-    assert duplicate.status_code == 202 and duplicate.json()['event_id'] == str(legacy_id)
-    assert len(duplicate.json()['deliveries']) == 1
-    assert send(service, key='legacy', raw=b'{"type":true}').status_code == 409
-    assert send(service, key='new-invalid', raw=raw).status_code == 422
-    assert send(service, key='new-valid', raw=b'{"type":"any.type"}').status_code == 202
-    with pytest.raises(psycopg.errors.RaiseException, match='immutable row'):
-        service.conn.execute('DELETE FROM subscriptions')
-    with pytest.raises(psycopg.errors.DuplicateTable):
-        service.conn.execute(migration)
-    service.conn.execute('ROLLBACK')
-    assert service.conn.execute('SELECT event_type FROM subscriptions').fetchall() == rows

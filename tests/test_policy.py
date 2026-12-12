@@ -9,7 +9,7 @@ from app.signing import signed_headers
 
 
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
-SETTINGS = Settings('', (), (), '')
+SETTINGS = Settings('', (), ())
 
 
 @pytest.mark.parametrize('status,kind', [(200, 'success'), (204, 'success'), (299, 'success'),

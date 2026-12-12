@@ -1,7 +1,7 @@
 name: webhook-phase1
 x-app: &app
   build: .
-  image: webhook-phase1-app:local
+  image: ${COMPOSE_PROJECT_NAME}-app:local
   logging:
     driver: json-file
     options:
@@ -13,7 +13,6 @@ x-app: &app
     LOCAL_DEMO: '1'
     GLOBAL_CAP: ${GLOBAL_CAP:-2000}
     DELIVERY_LIFETIME: ${DELIVERY_LIFETIME:-600}
-    REPLAY_MAX_AGE: ${REPLAY_MAX_AGE:-604800}
     MAX_CLAIMS: ${MAX_CLAIMS:-5}
     LEASE_SECONDS: ${LEASE_SECONDS:-30}
     RETRY_BASE: ${RETRY_BASE:-1}
@@ -108,7 +107,6 @@ services:
       ADMIN_DATABASE_URL: postgresql://sender:${POSTGRES_PASSWORD}@db:5432/sender
       SENDER_RUNTIME_PASSWORD: ${SENDER_RUNTIME_PASSWORD}
       RECEIVER_PASSWORD: ${RECEIVER_PASSWORD}
-      RECEIVER_READER_PASSWORD: ${RECEIVER_READER_PASSWORD}
     depends_on:
       db:
         condition: service_healthy
@@ -138,42 +136,6 @@ services:
     command: [python, -m, pytest, -q]
     depends_on:
       test-db:
-        condition: service_healthy
-  demo:
-    <<: *app
-    profiles: [tools]
-    environment:
-      <<: *environment
-      API_URL: http://api:8000
-    command: [python, -m, scripts.demo]
-    depends_on:
-      api:
-        condition: service_healthy
-  delivery-demo:
-    <<: *app
-    profiles: [tools]
-    environment:
-      <<: *environment
-      API_URL: http://api:8000
-    command: [python, -m, scripts.delivery_demo]
-    depends_on:
-      api:
-        condition: service_healthy
-      receiver:
-        condition: service_healthy
-  phase3-demo:
-    <<: *app
-    profiles: [tools]
-    command: [python, -m, scripts.phase3_demo]
-    environment:
-      <<: *environment
-      API_URL: http://api:8000
-      RECEIVER_READER_URL: postgresql://receiver_reader:${RECEIVER_READER_PASSWORD}@db:5432/receiver
-      RECEIVER_CONTROL_TOKEN: ${RECEIVER_CONTROL_TOKEN}
-    depends_on:
-      api:
-        condition: service_healthy
-      receiver:
         condition: service_healthy
 volumes:
   sender_data:

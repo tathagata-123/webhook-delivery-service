@@ -22,47 +22,34 @@ def receipt(conn, event):
 
 def event_status(pool, tenant_id, event_id):
     with pool.connection() as conn:
-        with conn.transaction():
-            event = conn.execute('SELECT * FROM events WHERE tenant_id = %s AND id = %s',
-                                 (tenant_id, event_id)).fetchone()
-            if event is None:
-                raise HTTPException(404, detail={'reason': 'not_found'})
-            result = receipt(conn, event)
-            result['deliveries'] = conn.execute('''
-                SELECT d.id AS delivery_id, d.endpoint_id, e.alias, d.state, d.run,
-                       d.deadline, d.last_status, d.last_outcome
-                FROM deliveries d JOIN endpoints e ON e.id = d.endpoint_id
-                WHERE d.tenant_id = %s AND d.event_id = %s ORDER BY e.alias, e.id
-            ''', (tenant_id, event_id)).fetchall()
-    return result
+        event = conn.execute('''
+            SELECT e.id AS event_id, e.accepted_at,
+                   json_agg(json_build_object(
+                       'delivery_id', d.id, 'endpoint_id', d.endpoint_id, 'alias', p.alias,
+                       'state', d.state, 'claim_count', d.claim_count, 'deadline', d.deadline,
+                       'last_status', d.last_status, 'last_outcome', d.last_outcome
+                   ) ORDER BY p.alias, p.id) AS deliveries
+            FROM events e
+            JOIN deliveries d ON (d.tenant_id, d.event_id) = (e.tenant_id, e.id)
+            JOIN endpoints p ON (p.tenant_id, p.id) = (d.tenant_id, d.endpoint_id)
+            WHERE e.tenant_id = %s AND e.id = %s
+            GROUP BY e.id
+        ''', (tenant_id, event_id)).fetchone()
+    if event is None:
+        raise HTTPException(404, detail={'reason': 'not_found'})
+    return event
 
 
-def delivery_status(pool, tenant_id, delivery_id, after_generation, after_run, limit):
+def delivery_status(pool, tenant_id, delivery_id):
     with pool.connection() as conn:
-        with conn.transaction():
-            delivery = conn.execute('''
-                SELECT id, event_id, endpoint_id, state, run, generation, claim_count,
-                       created_at, available_at, deadline, lease_until, terminal_at,
-                       last_status, last_outcome
-                FROM deliveries WHERE tenant_id = %s AND id = %s
-            ''', (tenant_id, delivery_id)).fetchone()
-            if delivery is None:
-                raise HTTPException(404, detail={'reason': 'not_found'})
-            attempts = conn.execute('''
-                SELECT generation, run, claim_number, claimed_at, lease_until,
-                       started_at, finished_at, status, outcome
-                FROM attempts WHERE delivery_id = %s AND generation > %s
-                ORDER BY generation LIMIT %s
-            ''', (delivery_id, after_generation, limit + 1)).fetchall()
-            replays = conn.execute('''
-                SELECT from_run, to_run, operator, reason, replayed_at
-                FROM replays WHERE delivery_id = %s AND from_run > %s
-                ORDER BY from_run LIMIT %s
-            ''', (delivery_id, after_run, limit + 1)).fetchall()
-            delivery['next_generation'] = attempts[limit - 1]['generation'] if len(attempts) > limit else None
-            delivery['next_from_run'] = replays[limit - 1]['from_run'] if len(replays) > limit else None
-            delivery['attempts'] = attempts[:limit]
-            delivery['replays'] = replays[:limit]
+        delivery = conn.execute('''
+            SELECT id, event_id, endpoint_id, state, claim_count,
+                   created_at, available_at, deadline, lease_until, terminal_at,
+                   last_status, last_outcome
+            FROM deliveries WHERE tenant_id = %s AND id = %s
+        ''', (tenant_id, delivery_id)).fetchone()
+    if delivery is None:
+        raise HTTPException(404, detail={'reason': 'not_found'})
     return delivery
 
 
@@ -72,7 +59,6 @@ class Claim:
     tenant_id: UUID
     endpoint_id: UUID
     generation: int
-    run: int
     claim_number: int
     lease_until: datetime
     receiver_url: str = field(repr=False)
@@ -107,20 +93,20 @@ def claim_one(conn, settings, blocked_tenants=(), blocked_endpoints=(), active_i
                 lease_until = clock_timestamp() + %s * interval '1 second'
             WHERE id = %s AND state = 'ready' AND available_at <= clock_timestamp()
               AND deadline > clock_timestamp() AND claim_count < %s
-            RETURNING generation, run, claim_count, lease_until, clock_timestamp() AS claimed_at
+            RETURNING generation, claim_count, lease_until, clock_timestamp() AS claimed_at
         ''', (settings.lease_seconds, row['id'], settings.max_claims)).fetchone()
         if owned is None:
             return None
         conn.execute('''
-            INSERT INTO attempts (delivery_id, generation, run, claim_number, claimed_at, lease_until)
-            VALUES (%s, %s, %s, %s, %s, %s)
-        ''', (row['id'], owned['generation'], owned['run'], owned['claim_count'],
+            INSERT INTO attempts (delivery_id, generation, claim_number, claimed_at, lease_until)
+            VALUES (%s, %s, %s, %s, %s)
+        ''', (row['id'], owned['generation'], owned['claim_count'],
               owned['claimed_at'], owned['lease_until']))
         claim = Claim(row['id'], row['tenant_id'], row['endpoint_id'], owned['generation'],
-                      owned['run'], owned['claim_count'], owned['lease_until'],
+                      owned['claim_count'], owned['lease_until'],
                       row['receiver_url'], row['secret_ref'], row['raw_payload'])
     # If COMMIT raises (including an uncertain commit), no claim escapes to a worker.
-    emit('claim', tenant_id=claim.tenant_id, delivery_id=claim.id, generation=claim.generation, run=claim.run)
+    emit('claim', tenant_id=claim.tenant_id, delivery_id=claim.id, generation=claim.generation)
     return claim
 
 

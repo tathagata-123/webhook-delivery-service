@@ -22,7 +22,6 @@ class Settings:
     database_url: str
     tenants: tuple
     bindings: tuple[Binding, ...]
-    operator_hash: str
     pool_size: int = 4
     pool_timeout: float = 0.5
     lock_timeout_ms: int = 500
@@ -42,7 +41,6 @@ class Settings:
     poll_interval: float = 0.1
     sweep_limit: int = 100
     scheduling_policy: str = 'fifo'
-    replay_max_age: int = 604800
     circuit_breaker_enabled: bool = False
     circuit_breaker_failure_threshold: int = 5
     circuit_breaker_cooldown_seconds: float = 30
@@ -58,7 +56,7 @@ class Settings:
             raise ValueError('circuit_breaker_cooldown_seconds outside (0,3600]')
         bounds = {'workers': 128, 'tenant_concurrency': 128, 'endpoint_concurrency': 128,
                   'max_claims': 100, 'sweep_limit': 1000, 'lease_seconds': 3600,
-                  'poll_interval': 10, 'delivery_lifetime': 604800, 'replay_max_age': 604800,
+                  'poll_interval': 10, 'delivery_lifetime': 604800,
                   'global_cap': 1000000, 'pool_size': 128, 'pool_timeout': 60,
                   'concurrency': 256, 'body_timeout': 60, 'max_payload': 65536,
                   'lock_timeout_ms': 60000, 'statement_timeout_ms': 60000}
@@ -82,7 +80,7 @@ def load_settings() -> Settings:
     if config.get('local_demo') and not local:
         raise ValueError('Demo credentials require LOCAL_DEMO=1')
     tenant_ids = set()
-    hashes = {config['operator_hash']}
+    hashes = set()
     for tenant in config['tenants']:
         for name, default, minimum, maximum in (
                 ('token_rate', 10, 0.001, 100000), ('token_burst', 20, 1, 100000),
@@ -121,7 +119,7 @@ def load_settings() -> Settings:
         raise ValueError('CIRCUIT_BREAKER_ENABLED must be true or false')
     overrides['circuit_breaker_enabled'] = enabled == 'true'
     for name in ('workers', 'tenant_concurrency', 'endpoint_concurrency', 'global_cap',
-                 'delivery_lifetime', 'max_claims', 'replay_max_age', 'sweep_limit',
+                 'delivery_lifetime', 'max_claims', 'sweep_limit',
                  'circuit_breaker_failure_threshold'):
         if name.upper() in os.environ:
             overrides[name] = int(os.environ[name.upper()])
@@ -130,5 +128,5 @@ def load_settings() -> Settings:
         if name.upper() in os.environ:
             overrides[name] = float(os.environ[name.upper()])
     return Settings(os.environ['DATABASE_URL'], tuple(config['tenants']), tuple(bindings),
-                    config['operator_hash'], scheduling_policy=os.environ.get('SCHEDULING_POLICY', 'fifo'),
+                    scheduling_policy=os.environ.get('SCHEDULING_POLICY', 'fifo'),
                     **overrides)

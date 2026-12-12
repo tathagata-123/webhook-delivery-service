@@ -56,7 +56,7 @@ def main():
     from urllib.parse import urlsplit
     destinations = {urlsplit(b['url']).path: (b['id'], secrets[b['secret_ref']].encode('utf-8'))
                     for b in config['bindings']}
-    # Delay makes the committed leased state observable in the scripted demonstration.
+    # Delay response headers so a leased delivery remains observable.
     with make_server('0.0.0.0', 9000, destinations, delay=0.3) as server:
         server.serve_forever()
 

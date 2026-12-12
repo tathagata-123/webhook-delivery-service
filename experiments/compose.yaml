@@ -25,7 +25,7 @@ services:
       LOCAL_DEMO: '1'
       CONFIG_PATH: /service/.local/config.json
     volumes:
-      - ..:/service:ro
+      - .:/service/experiments:ro
       - ${PHASE4_OUTPUT:?run experiments/run.py}:/results
     tmpfs:
       - /service/.local

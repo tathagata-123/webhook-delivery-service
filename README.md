@@ -30,9 +30,9 @@ The receiver is a cooperating example application, not part of the sender's deli
 - Immutable event-type subscriptions and selective, transactional fan-out. A duplicate publication returns its original frozen receipt.
 - Durable queue, atomic leases, generation fencing, crash recovery, bounded retries, full-jitter exponential backoff and `Retry-After` support.
 - FIFO or tenant round-robin scheduling; bounded global, tenant and endpoint concurrency; token bucket rate limits and atomic backlog admission.
-- Optional endpoint circuit breakers with one recovery probe; dead-letter states and authorized, idempotent manual replay.
+- Optional endpoint circuit breakers with one recovery probe.
 - HMAC signatures over identity, timestamp and raw bytes; receiver-side transactional inbox deduplication and one local business mutation per retained delivery identity.
-- Delivery/attempt/replay history, JSON operational events and a read-only metrics summary.
+- Tenant-scoped event and delivery status, JSON operational events and a read-only metrics summary.
 
 ## Delivery lifecycle
 
@@ -43,10 +43,9 @@ stateDiagram-v2
     leased --> ready: retryable failure / expired lease
     leased --> dead: permanent failure / exhausted budget
     ready --> dead: deadline / exhausted budget
-    dead --> ready: authorized manual replay
 ```
 
-`available_at` schedules retries. Each committed claim consumes a claim budget and increments a lifetime generation; settlement requires that generation and an unexpired lease. A run deadline limits new starts without discarding success under a valid lease. Replay preserves the delivery identity and payload while resetting the run's budget and deadline. Duplicate HTTP requests remain possible.
+`available_at` schedules automatic retries with the same delivery ID and payload. Each committed claim counts toward the delivery limit and increments the generation. Settlement requires that generation and an unexpired lease. The delivery deadline limits new starts without discarding success under a valid lease. Both `succeeded` and `dead` are final. Duplicate HTTP requests remain possible.
 
 ## Database design
 
@@ -55,55 +54,43 @@ stateDiagram-v2
 | `tenants`, `admission_guard` | Persisted quotas/token balances and one transaction serialization point |
 | `endpoints`, `subscriptions` | Trusted immutable destination bindings and tenant-scoped exact/wildcard event types |
 | `events` | Original payload, hash, acceptance timestamp and unique tenant/idempotency key |
-| `deliveries` | One destination per accepted event; queue state, deadline, lease, run and generation |
-| `attempts`, `replays` | Claim history and idempotent operator replay receipts |
+| `deliveries` | Queue state, deadline, lease, claim count and generation for each matched destination |
+| `attempts` | One row per committed claim, including its lease and eventual outcome |
 
-Composite foreign keys prevent cross-tenant relationships. Partial indexes support ready work, expired leases and outstanding counts. The additive subscription migration backfills `*` without rewriting existing events or receipts. Circuit state is process-local, so it needs no schema migration.
+Composite foreign keys prevent cross-tenant relationships. Partial indexes support ready work, expired leases and outstanding counts. Circuit state is process-local.
 
 The receiver database contains `inbox` (unique endpoint/delivery identity), `business` (committed effect count), `arrivals` (verified request observations) and `faults` (bounded local test controls).
 
 ## Setup
 
-Requires Docker Compose v2 and Python 3 for the fixture/experiment launcher. Application dependencies are pinned in `requirements.txt` and installed by the image build. Run from the repository root:
+Run these commands from the repository root with Docker Compose v2 or later and Python 3. The image installs the dependencies pinned in `requirements.txt`. Start from a fresh checkout without a `.local/` directory and with loopback port 8000 free. This schema requires new databases. Keep existing fixtures and volumes intact.
 
 ```sh
+export COMPOSE_PROJECT_NAME="webhook-$(python3 -c 'import uuid; print(uuid.uuid4().hex[:12])')"
 python3 -m scripts.local_fixture
 python3 -m scripts.phase3_fixture
-dc() { docker compose --env-file .local/compose.env --env-file .local/phase3.env "$@"; }
-dc build api
-dc up -d --wait db
-dc run --rm bootstrap       # Fresh EMPTY sender database only; refuses initialized state.
-dc run --rm receiver-init   # Additive role/receiver initialization; safe to repeat.
-dc up -d --wait api receiver dispatcher
-dc ps
+webhook_compose() { docker compose --env-file .local/compose.env --env-file .local/phase3.env "$@"; }
+webhook_compose build api
+webhook_compose up -d --wait db
+webhook_compose run --rm bootstrap       # Refuses a populated sender database
+webhook_compose run --rm receiver-init   # Safe to repeat
+webhook_compose up -d --wait api receiver dispatcher
+webhook_compose ps
 ```
 
-API documentation: <http://localhost:8000/docs>. Stop while retaining data with `dc --profile tools down`. Local fixture credentials are deliberately local-only; `.local/` is ignored and must not be deployed. The API and dispatcher use a restricted sender role; the receiver and SELECT-only observer have independent roles. Existing fixture credentials, bindings and quotas are preserved on repeated initialization.
+Open the [API documentation](http://localhost:8000/docs). Keep the same shell and project name for the following commands. Stop while retaining data with `webhook_compose --profile tools down`. The API and dispatcher use a restricted sender role. The receiver has its own database and runtime role. Keep the ignored `.local/` credentials local to this setup.
 
-For an **existing pre-subscription database**, stop writers and apply the migration once instead of rerunning bootstrap:
+Use the API container to read the current queue summary.
 
 ```sh
-dc stop api dispatcher receiver
-dc build api
-dc up -d --wait db
-dc exec -T db psql -U sender -d sender -v ON_ERROR_STOP=1 < sql/migrate_subscriptions.sql
-dc run --rm receiver-init
-dc up -d --wait api receiver dispatcher
+webhook_compose exec -T api python -m app.metrics
 ```
 
-Fresh databases already contain subscriptions. Reapplying the migration fails without changing data. Keep services stopped if migration fails. Do not delete an existing volume to upgrade it.
-
-Read the current queue summary with:
-
-```sh
-dc exec -T api python -m app.metrics
-```
-
-Enable circuits and fair scheduling by recreating the dispatcher with explicit settings:
+Recreate the dispatcher to enable circuits and fair scheduling.
 
 ```sh
 CIRCUIT_BREAKER_ENABLED=true CIRCUIT_BREAKER_FAILURE_THRESHOLD=3 \
-CIRCUIT_BREAKER_COOLDOWN_SECONDS=2 SCHEDULING_POLICY=fair dc up -d dispatcher
+CIRCUIT_BREAKER_COOLDOWN_SECONDS=2 SCHEDULING_POLICY=fair webhook_compose up -d dispatcher
 ```
 
 | Setting | Default |
@@ -113,26 +100,25 @@ CIRCUIT_BREAKER_COOLDOWN_SECONDS=2 SCHEDULING_POLICY=fair dc up -d dispatcher
 | `CIRCUIT_BREAKER_ENABLED` / failure threshold / cooldown | false / 5 / 30 seconds |
 | Tenant token refill / burst / backlog / endpoint cap | 10/s / 20 / 500 / 8 |
 | `GLOBAL_CAP` | 2,000 outstanding deliveries |
-| `LEASE_SECONDS` / `MAX_CLAIMS` / `DELIVERY_LIFETIME` | 30 seconds / 5 per run / 600 seconds |
+| `LEASE_SECONDS` / `MAX_CLAIMS` / `DELIVERY_LIFETIME` | 30 seconds / 5 per delivery / 600 seconds |
 | `RETRY_BASE` / `RETRY_CAP` / `POLL_INTERVAL` | 1 / 60 / 0.1 seconds |
-| `REPLAY_MAX_AGE` | 604,800 seconds from original creation |
 
 Tenant quotas are persisted: editing fixture JSON does not modify installed tenants. HTTP connect/read/write/pool timeouts are 2/5/5/1 seconds. API payloads are bounded at 65,536 bytes, with a five-second body-read timeout. See [DESIGN.md](DESIGN.md) for transaction and failure semantics.
 
 ## Tests and demonstrations
 
-After local setup, run the full suite against a separate PostgreSQL test server and volume:
+After local setup, run the full suite against a separate PostgreSQL test server and volume.
 
 ```sh
-dc run --rm tests
+webhook_compose run --rm tests
 ```
 
-For a self-contained check, the verification runner creates a separate random Compose project with no host ports, runs the full suite plus the subscription and circuit demonstrations, then removes its databases and volume. No prior setup is needed.
+For a self-contained check, the verification runner creates a random Compose project with no host ports, runs the full suite and the subscription demonstration, then removes its databases and volume. No prior setup is needed.
 
 ```sh
-python3 experiments/run.py --experiment verification --output experiments/results/my-demo
-cat experiments/results/my-demo/subscriptions.txt
-cat experiments/results/my-demo/circuits-demo.txt
+python3 experiments/run.py --experiment verification --output experiments/results/my-verification
+cat experiments/results/my-verification/tests.txt
+cat experiments/results/my-verification/subscriptions.txt
 ```
 
 The subscription demonstration publishes each event twice and verifies stable receipts and SQL destination rows:
@@ -144,7 +130,7 @@ The subscription demonstration publishes each event twice and verifies stable re
 | `order.cancelled` | backup, audit |
 | `customer.updated` | audit |
 
-Primary subscribes to `order.created` and `payment.completed`; backup to `order.created` and `order.cancelled`; audit to `*`. The circuit demonstration injects 503s, verifies healthy tenant progress during OPEN, restores the receiver, observes one probe and drains all 12 deliveries.
+Primary subscribes to `order.created` and `payment.completed`, backup to `order.created` and `order.cancelled`, and audit to `*`. Use `--experiment circuits` to compare real HTTP traffic during an outage with the breaker enabled and disabled.
 
 ## API usage
 
@@ -164,7 +150,7 @@ curl -sS "http://localhost:8000/v1/events/<event_id>" -H "Authorization: Bearer 
 
 Registration is immutable: use the isolated demo if an alias was previously registered with different subscriptions. Omitted `event_types` means `*`; publishing without `type` reaches wildcard destinations only. A publication matching no endpoint returns atomic 422 `no_matching_endpoints`. An accepted key with changed bytes returns 409. Backlog and token rejections use 429/503 with cause-specific `detail.reason`; they create no partial event or delivery set.
 
-`GET /v1/deliveries/{id}` exposes state and paginated attempts/replays. Replay is `POST /v1/deliveries/{id}/replay` with tenant authentication, `X-Operator-Token`, and `{"expected_run":1,"reason":"investigate"}`. It requires a dead delivery within the replay age limit and costs one token/slot. Repeating an accepted replay returns the same audit receipt.
+`GET /v1/events/{event_id}` returns current destination states. `GET /v1/deliveries/{delivery_id}` returns the delivery, event and endpoint IDs, state, claim count, timestamps and last decision. Each request reads one database snapshot. Both routes return 404 for unknown IDs and IDs belonging to another tenant.
 
 ## Experiments and measured results
 
@@ -179,7 +165,7 @@ python3 experiments/run.py --experiment crash --output experiments/results/my-cr
 
 Outputs must be new directories. `--seed`, `--trials`, `--healthy`, `--noisy`, `--stage-seconds` and `--outage-seconds` configure bounded workloads. See [experiment methodology](experiments/README.md) for definitions, limitations, raw evidence and reproduction details.
 
-Executed on an Apple M4 (10 logical CPUs, 16 GiB RAM), with lab/database container limits of 4/2 CPUs and 2/1 GiB, Python 3.12.12 and PostgreSQL 17.7. Database fsync, synchronous commit, full-page writes and checksums were enabled. Three paired comparative trials used 1,000 healthy and 2,000 noisy deliveries per arm, identical seeds within each pair and alternating arm order.
+The archived benchmark ran on an Apple M4 (10 logical CPUs, 16 GiB RAM), with lab/database container limits of 4/2 CPUs and 2/1 GiB, Python 3.12.12 and PostgreSQL 17.7. Database fsync, synchronous commit, full-page writes and checksums were enabled. Three paired comparative trials used 1,000 healthy and 2,000 noisy deliveries per arm, identical seeds within each pair and alternating arm order.
 
 | Experiment | Actual benchmark observation |
 |---|---|
@@ -191,7 +177,7 @@ Executed on an Apple M4 (10 logical CPUs, 16 GiB RAM), with lab/database contain
 
 Trade-offs remain visible: Alpha's scheduling median p95 rose **19.884 → 21.170 s** under fair scheduling. Healthy-only Beta p95 was **3.345 s**. Circuits delayed the first successful response after recovery from a median **0.208 → 1.655 s**. Overload recovery accepted all normal-rate offers; the separate token-bucket probe rejected four excess requests and accepted another after refill. No generator offers were missed in the benchmark overload run.
 
-All **40,483 measured cohort deliveries** in the benchmark succeeded; none were dead or unresolved. The final suite passed **252 tests**, with zero failures/skips. These observations describe these local workloads, not production capacity or universal benefits.
+All **40,483 measured cohort deliveries** in the archived benchmark succeeded. These observations describe the original local workloads.
 
 See [individual trials, median/range and stage rates](experiments/results/benchmark/SUMMARY.md), [crash timeline](experiments/results/benchmark/crash.json), [lost-response timeline](experiments/results/benchmark/duplicate.json), [representative raw delivery CSV](experiments/results/benchmark/scheduling-0-fifo.csv.gz) and [overload observations](experiments/results/benchmark/overload.json).
 
@@ -199,12 +185,12 @@ See [individual trials, median/range and stage rates](experiments/results/benchm
 
 - One active dispatcher; a database advisory lock prevents a second instance. There is no distributed scheduler coordination or guaranteed delivery ordering.
 - PostgreSQL serves as storage and queue; serialized admission and SQL scheduling are deliberate simplicity trade-offs.
-- Retries and run deadlines are finite. Claims can be consumed before a request is sent. Recovery can produce duplicate HTTP requests.
+- Retries and delivery deadlines are finite. Claims can be consumed before a request is sent. Recovery can produce duplicate HTTP requests.
 - Receiver deduplication prevents duplicate **local committed effects** for retained identities; it is not universal end-to-end exactly-once delivery.
 - Circuit state disappears on dispatcher restart. Cooldowns delay recovery detection; a circuit cannot guarantee endpoint availability or prevent every cascading failure.
 - Trusted preconfigured aliases only; no arbitrary URL registration. Subscriptions and endpoint bindings are immutable.
 - HTTP phase timeouts are not total wall-clock deadlines against a trickling peer. Expired local calls retain worker capacity until their futures finish.
-- History and receiver deduplication records are retained without a production retention mechanism. Cleanup would need to account for replay age and late in-flight requests.
+- Attempt and receiver deduplication records are retained indefinitely. Cleanup would need to account for late in-flight requests.
 - Measurements are from a local Docker environment, not a production deployment or throughput guarantee.
 
 [DESIGN.md](DESIGN.md) explains transaction protocols and invariants. [The audit](experiments/AUDIT.md) maps correctness claims to executed checks.

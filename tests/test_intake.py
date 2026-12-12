@@ -70,11 +70,16 @@ def test_receipt_exact_bytes_and_duplicate_at_capacity_after_registration(servic
     assert event['raw_payload'] == RAW and event['payload_hash'] == hashlib.sha256(RAW).digest()
     assert event['accepted_at'].tzinfo is not None
     status = service.client.get('/v1/events/' + first.json()['event_id'], headers=headers(service))
-    assert len(status.json()['deliveries']) == 2
+    destinations = status.json()['deliveries']
+    assert [d['alias'] for d in destinations] == ['backup', 'primary']
+    assert all(d['state'] == 'ready' and d['claim_count'] == 0 for d in destinations)
     delivery_id = first.json()['deliveries'][0]['delivery_id']
     detail = service.client.get('/v1/deliveries/' + delivery_id, headers=headers(service)).json()
-    assert (detail['state'], detail['run'], detail['generation'], detail['claim_count']) == ('ready', 1, 0, 0)
-    assert detail['attempts'] == detail['replays'] == []
+    assert set(detail) == {'id', 'event_id', 'endpoint_id', 'state', 'claim_count', 'created_at',
+                           'available_at', 'deadline', 'lease_until', 'terminal_at', 'last_status', 'last_outcome'}
+    assert (detail['state'], detail['claim_count']) == ('ready', 0)
+    assert detail['id'] == delivery_id and detail['event_id'] == first.json()['event_id']
+    assert detail['endpoint_id'] == destinations[0]['endpoint_id']
 
 
 @pytest.mark.parametrize('different', [False, True])
@@ -117,7 +122,7 @@ def test_missing_endpoints_and_credentials(service):
     for path in ('events', 'endpoints'):
         assert service.client.post('/v1/' + path, json={}).status_code == 401
         response = service.client.post('/v1/' + path, json={}, headers={
-            'Authorization': 'Bearer ' + service.secrets['operator_token']})
+            'Authorization': 'Bearer unknown-tenant'})
         assert response.status_code == 401
     assert counts(service) == {'events': 0, 'deliveries': 0, 'attempts': 0}
 

@@ -30,7 +30,7 @@ def test_tenant_composite_foreign_keys(service):
 
 
 @pytest.mark.parametrize('assignment', ["state = 'unknown'", "state = 'leased'", "state = 'dead'",
-                                        "lease_until = now()", 'generation = -1', 'run = 0',
+                                        "lease_until = now()", 'generation = -1',
                                         "last_outcome = repeat('a', 257)"])
 def test_delivery_checks(service, assignment):
     register(service)

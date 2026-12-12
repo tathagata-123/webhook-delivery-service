@@ -13,7 +13,7 @@ from app.dispatcher import Dispatcher, open_scheduler
 from app.policy import Outcome, http_outcome
 from tests.test_circuit_breaker import Clock
 from tests.test_intake import register, send
-from tests.test_scheduling_replay import HeldExecutor, replay
+from tests.test_scheduling import HeldExecutor
 from tests.test_queue import accept, delivery, expire
 
 
@@ -450,20 +450,25 @@ def test_settlement_commit_error_is_fatal_before_health_update(service):
     assert restarted.circuit_breaker.circuits == {}
 
 
-def test_replayed_delivery_obeys_circuit_and_restart_resets_health(service):
+def test_new_delivery_obeys_circuit_and_restart_resets_health(service):
     id = accept(service)
     d, _ = breaker_dispatcher(service, circuit_breaker_failure_threshold=1, max_claims=1)
     d.step()
     next(iter(d.pending)).set_result(http_outcome(503))
     d.step()
-    assert delivery(service, id)['state'] == 'dead'
-    assert replay(service, id).status_code == 202
-    before = delivery(service, id)
+    dead = delivery(service, id)
+    assert dead['state'] == 'dead'
+    later = accept(service, key='later')
+    before = delivery(service, later)
+    assert before['state'] == 'ready' and before['endpoint_id'] == dead['endpoint_id']
+    assert d.circuit_breaker.circuits[before['endpoint_id']].state == 'OPEN'
     d.step()
-    assert delivery(service, id) == before and not d.pending
-    restarted, _ = breaker_dispatcher(service)
+    assert delivery(service, later) == before and not d.pending
+    restarted, _ = breaker_dispatcher(service, circuit_breaker_failure_threshold=1, max_claims=1)
     restarted.step()
-    assert len(restarted.pending) == 1 and delivery(service, id)['generation'] == 2
+    claim, = restarted.pending.values()
+    assert str(claim.id) == later and claim.generation == 1
+    assert delivery(service, id) == dead
 
 
 @pytest.mark.parametrize('policy', ['fifo', 'fair'])

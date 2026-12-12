@@ -72,7 +72,7 @@ def test_expiry_reclaim_and_stale_generation(service):
     assert attempts[1]['finished_at'] is None
     assert settle(service.conn, new, http_outcome(204), service.settings)
     detail = service.client.get('/v1/deliveries/' + id, headers=headers(service)).json()
-    assert detail['state'] == 'succeeded' and len(detail['attempts']) == 2
+    assert detail['state'] == 'succeeded' and detail['claim_count'] == 2
     foreign = service.client.get('/v1/deliveries/' + id, headers=headers(service, 'beta'))
     assert foreign.status_code == 404
     # Receipts stay immutable after all lifecycle changes.
@@ -143,7 +143,29 @@ def test_settlement_paths(service, status, expected):
         assert claim_one(service.conn, service.settings) is None
 
 
-def test_run_deadline_does_not_revoke_a_live_lease(service):
+@pytest.mark.parametrize('status,state', [(204, 'succeeded'), (400, 'dead')])
+def test_terminal_delivery_stays_final(service, status, state):
+    id = accept(service)
+    receipt = send(service).json()
+    claim = claim_one(service.conn, service.settings)
+    assert settle(service.conn, claim, http_outcome(status), service.settings)
+    final = delivery(service, id)
+    assert final['state'] == state and final['terminal_at'] is not None
+    assert sweep(service.conn, service.settings) == 0
+    assert send(service).json() == receipt
+    later = accept(service, key='later')
+    assert not settle(service.conn, claim, http_outcome(503), service.settings)
+    assert sweep(service.conn, service.settings) == 0
+    assert str(claim_one(service.conn, service.settings).id) == later
+    assert claim_one(service.conn, service.settings) is None
+    assert delivery(service, id) == final
+    event = service.client.get('/v1/events/' + receipt['event_id'], headers=headers(service)).json()
+    destination, = event['deliveries']
+    assert destination['state'] == state and destination['claim_count'] == 1
+    assert destination['last_status'] == status and destination['last_outcome'] == f'http_{status}'
+
+
+def test_deadline_does_not_revoke_a_live_lease(service):
     id = accept(service)
     claim = claim_one(service.conn, service.settings)
     service.conn.execute('UPDATE deliveries SET deadline = created_at WHERE id = %s', (id,))

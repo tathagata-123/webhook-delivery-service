@@ -8,7 +8,7 @@ from uuid import UUID
 
 import anyio
 import psycopg
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
@@ -19,7 +19,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.db import make_pool
-from app.intake import EVENT_TYPE_PATTERN, publish, register_endpoint, reject, replay
+from app.intake import EVENT_TYPE_PATTERN, publish, register_endpoint, reject
 from app.metrics import emit
 from app.queue_store import delivery_status, event_status
 from app.settings import load_settings
@@ -59,14 +59,6 @@ def authenticate(request: Request, credentials: HTTPAuthorizationCredentials = D
                 return request.state.tenant_id
     raise HTTPException(401, detail={'reason': 'invalid_credentials'},
                         headers={'WWW-Authenticate': 'Bearer'})
-
-
-def operator(request: Request, tenant_id=Depends(authenticate),
-             token: str = Header('', alias='X-Operator-Token')):
-    if len(token) > 256 or not hmac.compare_digest(
-            hashlib.sha256(token.encode()).hexdigest(), request.app.state.settings.operator_hash):
-        reject(403, 'operator_required')
-    return tenant_id
 
 
 def invalid_constant(value):
@@ -210,24 +202,8 @@ def create_app(settings=None):
     def get_event(event_id: UUID, request: Request, tenant_id=Depends(authenticate)):
         return event_status(request.app.state.pool, tenant_id, event_id)
 
-    @app.post('/v1/deliveries/{delivery_id}/replay', status_code=202)
-    async def replay_delivery(delivery_id: UUID, request: Request, tenant_id=Depends(operator)):
-        _, body = await read_object(request, settings)
-        if (set(body) != {'expected_run', 'reason'} or type(body['expected_run']) is not int
-                or not 1 <= body['expected_run'] < 2147483647
-                or not isinstance(body['reason'], str) or not 1 <= len(body['reason']) <= 256
-                or not body['reason'].strip() or '\x00' in body['reason']):
-            reject(422, 'invalid_replay')
-        result = await run_in_threadpool(replay, request.app.state.pool, settings, tenant_id,
-                                        delivery_id, body['expected_run'], body['reason'])
-        return JSONResponse(jsonable_encoder(result), 202)
-
     @app.get('/v1/deliveries/{delivery_id}')
-    def get_delivery(delivery_id: UUID, request: Request, tenant_id=Depends(authenticate),
-                     after_generation: int = Query(0, ge=0, le=9223372036854775807),
-                     after_run: int = Query(0, ge=0, le=2147483647),
-                     limit: int = Query(20, ge=1, le=100)):
-        return delivery_status(request.app.state.pool, tenant_id, delivery_id,
-                               after_generation, after_run, limit)
+    def get_delivery(delivery_id: UUID, request: Request, tenant_id=Depends(authenticate)):
+        return delivery_status(request.app.state.pool, tenant_id, delivery_id)
 
     return app

@@ -24,9 +24,8 @@ def write_private(path, content):
 def main():
     root = Path('.local')
     root.mkdir(mode=0o700, exist_ok=True)
-    secrets = {'operator_token': fixed('operator'), 'database_password': fixed('database')}
-    config = {'local_demo': True, 'tenants': [], 'bindings': [],
-              'operator_hash': hashlib.sha256(secrets['operator_token'].encode()).hexdigest()}
+    secrets = {'database_password': fixed('database')}
+    config = {'local_demo': True, 'tenants': [], 'bindings': []}
     for name in ('alpha', 'beta'):
         tenant_id = str(uuid5(NAMESPACE_URL, 'webhook-local/' + name))
         token = fixed(name + '-tenant')

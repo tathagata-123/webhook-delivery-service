@@ -84,7 +84,6 @@ def publish(pool, settings, tenant_id, key, raw):
                 emit('duplicate_submission', tenant_id=tenant_id, event_id=event['id'])
                 return receipt(conn, event)
 
-            # New events only: legacy accepted bytes must still return their original receipt.
             payload = json.loads(raw)
             event_type = payload.get('type')
             if 'type' in payload and not valid_event_type(event_type):
@@ -150,39 +149,3 @@ def admission(conn, settings, tenant_id, fanout):
         retry = max(1, math.ceil((1 - bucket['balance']) / tenant['token_rate']))
         reject(429, 'tenant_rate', retry)
     return bucket
-
-
-def replay(pool, settings, tenant_id, delivery_id, expected_run, reason):
-    with pool.connection() as conn:
-        with conn.transaction():
-            conn.execute('SELECT singleton FROM admission_guard FOR UPDATE').fetchone()
-            delivery = conn.execute('''
-                SELECT * FROM deliveries WHERE tenant_id = %s AND id = %s FOR UPDATE
-            ''', (tenant_id, delivery_id)).fetchone()
-            if delivery is None:
-                reject(404, 'not_found')
-            previous = conn.execute('''
-                SELECT * FROM replays WHERE delivery_id = %s AND from_run = %s
-            ''', (delivery_id, expected_run)).fetchone()
-            if previous is not None:
-                emit('duplicate_replay', tenant_id=tenant_id, delivery_id=delivery_id, from_run=expected_run)
-                return previous
-            if delivery['state'] != 'dead' or delivery['run'] != expected_run:
-                reject(409, 'replay_conflict')
-            now = conn.execute('SELECT clock_timestamp() AS now').fetchone()['now']
-            if now - delivery['created_at'] > timedelta(seconds=settings.replay_max_age):
-                reject(410, 'replay_too_old')
-            bucket = admission(conn, settings, tenant_id, 1)
-            conn.execute('''
-                UPDATE deliveries SET state = 'ready', run = run + 1, claim_count = 0,
-                    available_at = %s, deadline = %s, lease_until = NULL, terminal_at = NULL,
-                    last_status = NULL, last_outcome = NULL WHERE id = %s
-            ''', (bucket['now_at'], bucket['now_at'] + timedelta(seconds=settings.delivery_lifetime), delivery_id))
-            result = conn.execute('''
-                INSERT INTO replays (delivery_id, from_run, to_run, operator, reason, replayed_at)
-                VALUES (%s, %s, %s, 'provisioned-operator', %s, %s) RETURNING *
-            ''', (delivery_id, expected_run, expected_run + 1, reason, bucket['now_at'])).fetchone()
-            conn.execute('UPDATE tenants SET token_balance = %s, last_refill = %s WHERE id = %s',
-                         (bucket['balance'] - 1, bucket['refill_at'], tenant_id))
-    emit('replay', tenant_id=tenant_id, delivery_id=delivery_id, from_run=expected_run)
-    return result

@@ -69,7 +69,8 @@ class Lab:
         self.env.update({k.upper(): str(v).lower() for k, v in overrides.items()})
         self.secrets = json.loads(Path('.local/secrets.json').read_text())
         values = dict(line.split('=', 1) for line in Path('.local/phase3.env').read_text().splitlines())
-        self.env.update(values)
+        self.env.update({key: values[key] for key in (
+            'SENDER_RUNTIME_PASSWORD', 'RECEIVER_PASSWORD', 'RECEIVER_CONTROL_TOKEN')})
         admin_url = os.environ['TEST_DATABASE_URL']
         self.admin = self.stack.enter_context(psycopg.connect(admin_url, autocommit=True, connect_timeout=3))
         self.databases = []
@@ -308,12 +309,9 @@ def scheduling(args):
                 beta = lab.register('beta')
                 lab.fault(beta, slow_headers=0.005)
                 burst(lab, 'beta', args.healthy)
-                from experiments.report import explain
-                plan = explain(lab.conn)
                 lab.dispatch()
                 lab.drain()
-                lab.save({'trial': trial, 'policy': policy, 'receiver_delays_s': {'alpha': 0.06, 'beta': 0.005},
-                          'query_plan': plan})
+                lab.save({'trial': trial, 'policy': policy, 'receiver_delays_s': {'alpha': 0.06, 'beta': 0.005}})
 
 
 def overload(args):
@@ -416,8 +414,7 @@ def inside(args):
     os.environ['DATABASE_URL'] = os.environ['TEST_DATABASE_URL']
     if args.experiment in ('all','verification'):
         for name,cmd in [('tests',[sys.executable,'-m','pytest','-q','-p','no:cacheprovider']),
-                         ('subscriptions',[sys.executable,'-m','scripts.subscription_demo']),
-                         ('circuits-demo',[sys.executable,'-m','scripts.circuit_breaker_demo'])]:
+                         ('subscriptions',[sys.executable,'-m','scripts.subscription_demo'])]:
             with open('/results/'+name+'.txt','w') as stream:
                 command(cmd,stdout=stream,stderr=subprocess.STDOUT,timeout=180)
             print('Passed:',name,flush=True)

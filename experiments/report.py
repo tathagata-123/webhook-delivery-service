@@ -22,21 +22,6 @@ def quantiles(values):
     return {label:percentile(values,p) for label,p in [('p50',.5),('p95',.95),('p99',.99)]}
 
 
-def explain(conn):
-    # Same principal SELECT/filter/order/row lock as claim_one; no delivery mutation.
-    with conn.transaction():
-        conn.execute('ANALYZE deliveries')
-        return conn.execute('''EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
-            SELECT d.*, e.raw_payload, p.receiver_url, p.secret_ref
-            FROM deliveries d JOIN events e ON e.id=d.event_id JOIN endpoints p ON p.id=d.endpoint_id
-            WHERE d.state='ready' AND d.available_at<=clock_timestamp()
-              AND d.deadline>clock_timestamp() AND d.claim_count<100
-              AND NOT(d.tenant_id=ANY('{}'::uuid[])) AND NOT(d.endpoint_id=ANY('{}'::uuid[]))
-              AND NOT(d.id=ANY('{}'::uuid[]))
-            ORDER BY d.available_at,d.id LIMIT 1 FOR UPDATE OF d SKIP LOCKED
-        ''').fetchone()['QUERY PLAN']
-
-
 def save_trial(lab, extra):
     rows=lab.conn.execute('''SELECT d.id,d.endpoint_id,t.name AS tenant,e.idempotency_key,
         e.accepted_at,d.state,d.claim_count,d.generation,d.terminal_at,
@@ -250,12 +235,12 @@ def report(root):
     lines+=['','## Evidence and limits','',
         'Each trial JSON contains configuration, durability settings, sample counts, queue observations and relevant timelines. '
         'The adjacent gzip CSV contains every cohort delivery, including its state and claim count; offer CSVs retain every scheduled offer and rejection. '
-        '`host.json` records the source commit/dirty state and host/container resources. Scheduling JSON includes EXPLAIN (ANALYZE, BUFFERS).','',
+        '`host.json` records the source commit/dirty state and host/container resources.','',
         'Fair scheduling distributes new opportunities and cannot preempt active HTTP requests. Circuit state is local to one dispatcher; '
         'cooldown saves failed work but delays recovery detection. Receiver arrival logs are verified requests; outbound-call instrumentation is '
         'a sender observation, and a claim alone proves neither. Receiver business totals include the two healthy warmups in circuit trials.','',
         'The full suite separately exercises real PostgreSQL generation fencing, pre-send crash exhaustion, atomic admission races, '
-        'replay, deadline behavior, non-destructive migration, and expired-but-running worker accounting. '
+        'terminal states, deadlines and expired-but-running worker accounting. '
         'A dispatcher kill alone is not evidence of stale-result fencing.']
     (root/'SUMMARY.md').write_text('\n'.join(lines)+'\n')
 

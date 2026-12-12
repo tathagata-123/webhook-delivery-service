@@ -9,8 +9,8 @@ The service uses one active scheduler, direct SQL and short transactions. Postgr
 | `app/settings.py` | `Settings`, `load_settings` | Bounded trusted configuration; alias-to-URL bindings and tenant credential hashes |
 | `app/api.py` | `AdmissionLimit`, `authenticate`, `read_object`, `create_app` | HTTP admission, identity, bounded raw JSON and route validation |
 | `app/db.py` | `make_pool` | Bounded psycopg connections with statement/lock/pool timeouts |
-| `app/intake.py` | `register_endpoint`, `publish`, `admission`, `replay` | Atomic provisioning, routing, receipt acceptance and replay admission |
-| `app/queue_store.py` | `claim_one`, `finish_locked`, `settle`, `sweep`, status/receipt readers | Durable queue transitions, ownership checks and tenant-scoped history |
+| `app/intake.py` | `register_endpoint`, `publish`, `admission` | Atomic provisioning, routing, admission and receipt acceptance |
+| `app/queue_store.py` | `claim_one`, `finish_locked`, `settle`, `sweep`, status/receipt readers | Durable queue transitions, ownership checks and tenant-scoped status |
 | `app/dispatcher.py` | `open_scheduler`, `Dispatcher.claim_next`, `step`, `run` | Single scheduler session, FIFO/fair selection and physical worker accounting |
 | `app/worker.py` | `make_client`, `send_once` | One outbound request, no SQL or transport retries |
 | `app/policy.py` | `http_outcome`, `retry_after_at`, `decision` | Retry classification, deadlines, budgets, jitter and Retry-After |
@@ -18,8 +18,7 @@ The service uses one active scheduler, direct SQL and short transactions. Postgr
 | `app/signing.py` | `signed_headers` | Versioned HMAC over exact identity/timestamp/payload bytes |
 | `app/metrics.py` | `emit`, `summary` | Bounded JSON events and a read-only DB summary |
 | `receiver/app.py` | `verify`, `receive`, `create_app` | Independent verification, transactional deduplication and local faults |
-| `receiver/observe.py` | `main` | Evidence queries through a SELECT-only receiver credential |
-| `scripts/` | fixtures, bootstrap, receiver initialization, demonstrations | Reproducible provisioning and focused end-to-end examples |
+| `scripts/` | fixtures, bootstrap, receiver initialization, subscription demonstration | Reproducible provisioning and selective fan-out |
 | `experiments/` | `run.py`, `workload.py`, `report.py` | Disposable environments, bounded workloads and measured evidence |
 
 ## Event ingestion and subscriptions
@@ -31,24 +30,25 @@ The service uses one active scheduler, direct SQL and short transactions. Postgr
 5. `admission` counts all ready and leased deliveries, including delayed retries. Check matched fan-out against tenant and global limits. Compute token refill using database time after the guard; a backward clock cannot mint tokens. A publication costs one token regardless of fan-out.
 6. Insert event, every matched destination and token debit in one transaction. Return a receipt only after commit. Later registration cannot change that destination set. Any failure rolls back all rows and the debit.
 
-Registration takes the same guard, checks endpoint count and binding identity, and inserts its immutable subscription set atomically. Ordinary types are case-sensitive ASCII `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`; 1–16 distinct subscriptions are allowed and `*` must stand alone. Missing event type matches only `*`. Existing accepted legacy bytes still resolve before new-event validation.
+Registration takes the same guard, checks endpoint count and binding identity, and inserts its immutable subscription set atomically. Ordinary types are case-sensitive ASCII `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`; 1–16 distinct subscriptions are allowed and `*` must stand alone. Missing event type matches only `*`.
 
 ## Database boundaries and invariants
 
 | Operation | Locks/writes | Commit boundary |
 |---|---|---|
 | Register/publish | Admission guard; endpoint/subscription or event/delivery/token writes | Before HTTP receipt |
-| Replay | Guard, then delivery row; replay receipt, run and token update | Before replay response |
 | Claim | One ready delivery row via `FOR UPDATE SKIP LOCKED`; delivery and attempt | Before submitting any HTTP work |
 | Settle/recover | One delivery row; fenced delivery and corresponding attempt closure | Before health state is updated |
 | Receiver arrival | Arrival counter and bounded fault-row consumption | Before business processing |
 | Receiver effect | Unique inbox insert and business increment | Before success headers, gate or post-commit delay |
 
-Admission and replay consistently lock guard before delivery. The scheduler locks delivery rows without acquiring the guard, so it cannot invert that order. Terminal transitions only release backlog; increases are guarded. There is no outbound HTTP or intentional sleep inside a sender transaction. Receiver fault waits also release database connections first.
+Publication holds the admission guard while adding new deliveries. Only the scheduler locks existing delivery rows during normal operation. Terminal transitions release backlog. There is no outbound HTTP or intentional sleep inside a sender transaction. Receiver fault waits also release database connections first.
 
-Keys and constraints enforce unique tenant/idempotency keys, event/endpoint destinations and delivery/generation attempts. Composite tenant foreign keys protect event and endpoint relationships. Delivery checks align state with lease/terminal timestamps. Triggers prohibit changes/deletion of accepted events, bindings and existing subscription rows. Runtime APIs expose no subscription mutation. SQL values are parameterized; dynamic identifiers in provisioning use `psycopg.sql`.
+Each tenant has unique idempotency keys and each event has unique destinations. Attempt generations and claim numbers are each unique within a delivery. Composite tenant foreign keys protect event and endpoint relationships. Delivery checks align state with lease/terminal timestamps. Triggers prohibit changes/deletion of accepted events, bindings and existing subscription rows. Runtime APIs expose no subscription mutation. SQL values are parameterized; dynamic identifiers in provisioning use `psycopg.sql`.
 
-Partial `ready_global` and `ready_tenant` indexes support ordering; `expired_leases` and `ready_deadlines` support sweeping; `outstanding_tenant` supports admission counts and `event_deliveries` supports receipts. The lab records a representative `EXPLAIN (ANALYZE, BUFFERS)` of the actual claim-selection shape, rather than asserting an index is always optimal for tiny tables.
+Partial `ready_global` and `ready_tenant` indexes support ordering; `expired_leases` and `ready_deadlines` support sweeping; `outstanding_tenant` supports admission counts and `event_deliveries` supports receipts.
+
+Each tenant-scoped status request uses one SQL statement, so the state, claim count and last decision share one READ COMMITTED snapshot. Event status includes the current state of each destination in receipt order. Publication receipts contain only immutable identity, destination and acceptance data.
 
 ## Scheduler and worker interaction
 
@@ -64,7 +64,7 @@ The API pool has at most four connections and 16 waiting operations; admission m
 
 ## Claims, settlement and crash recovery
 
-A claim locks a ready due row, rechecks deadline/budget using `clock_timestamp()`, increments lifetime `generation` and per-run `claim_count`, sets a lease and inserts its attempt in one transaction. A confirmed claim does **not** prove an HTTP request was sent. `attempts.started_at` is reserved and remains NULL; experiments instrument outbound calls separately.
+A claim locks a ready due row, rechecks deadline/budget using `clock_timestamp()`, increments `generation` and `claim_count`, sets a lease and inserts its attempt in one transaction. A confirmed claim does **not** prove an HTTP request was sent. `attempts.started_at` is reserved and remains NULL; experiments instrument outbound calls separately.
 
 Settlement locks the row and requires `state=leased`, the same generation, and `lease_until > clock_timestamp()` at the UPDATE. Time at the actual update matters: a finalizer that started before expiry but waited for a lock must still be rejected. The delivery transition and closing exactly one open attempt commit together. A failed fence changes neither the delivery nor its attempt.
 
@@ -72,13 +72,13 @@ The bounded sweeper discovers expired leases or exhausted/overdue ready work, th
 
 The crash experiment kills the dispatcher after the receiver commits an effect; PostgreSQL and the receiver continue running. Recovery produces a duplicate request and one committed effect. Separate PostgreSQL tests verify stale-result fencing after a newer generation is claimed, and budget exhaustion when a crash leaves a final claim unsent.
 
-## Retry policy, deadlines and replay
+## Retry policy and deadlines
 
 2xx succeeds. HTTP 408, 429 and 5xx, network interruptions, connection failures and timeouts are transient. Other statuses (including redirects) are terminal; redirects are never followed. Missing signing secrets, invalid destinations and certificate verification failures are terminal configuration errors. Unexpected worker errors remain visible and leave the lease for recovery.
 
-Full jitter chooses uniformly from `[0, min(cap, base * 2^(claim_number-1))]`. Valid Retry-After delta/date hints on 429/503 are lower bounds; malformed hints are ignored and enormous valid hints cannot wrap into an early retry. A retry due at or after the deadline becomes dead. Success under a valid lease is accepted even after the run's start deadline.
+Full jitter chooses uniformly from `[0, min(cap, base * 2^(claim_number-1))]`. Valid Retry-After delta/date hints on 429/503 are lower bounds; malformed hints are ignored and enormous valid hints cannot wrap into an early retry. A retry due at or after the deadline becomes dead. Success under a valid lease is accepted even after the delivery deadline.
 
-Replay requires tenant ownership, operator authentication, a dead delivery, the expected run and age within the configured horizon from original creation. Guard-serialized admission reserves one backlog slot and token. Identity, endpoint, payload and lifetime generation are preserved; the run increments and its claim count resets. A unique `(delivery_id,from_run)` audit receipt makes repeated replay commands idempotent even after that replayed run finishes or quotas fill. Replayed work still respects circuits, normal scheduling and deadlines.
+Automatic retries keep the delivery ID, payload and original deadline. The claim count never resets. Once a delivery reaches `succeeded` or `dead`, it stays there. Submitting the same accepted key and bytes returns the original receipt without scheduling work. A new publication has its own delivery IDs.
 
 ## Endpoint circuit breaker
 
@@ -94,7 +94,7 @@ Only accepted, committed settlements provide health evidence. Retryable HTTP res
 
 OPEN filters the endpoint from claims without changing delivery timestamps, budgets or identity. When cooldown expires, every old local future must also drain before a probe is permitted. The scheduler changes to HALF_OPEN only after successful submission and recomputes blocking before the next slot; HALF_OPEN permits no additional claim. Probe exceptions, neutral results and rejected stale settlements reopen for a full cooldown. A submission failure leaves OPEN and stops dispatch. A database settlement error is fatal before circuit state changes.
 
-State resets on restart. Deadlines still expire during OPEN, and replayed work remains subject to the circuit. Fewer failed calls can free worker capacity, but cooldown can delay recovery and increase unhealthy-delivery latency.
+State resets on restart. Deadlines still expire during OPEN. The circuit also blocks newly published work for that endpoint. Fewer failed calls can free worker capacity, but cooldown can delay recovery and increase unhealthy-delivery latency.
 
 ## Receiver deduplication and faults
 
@@ -104,7 +104,7 @@ The receiver first commits verified arrival evidence independently, then inserts
 
 Fault controls require `LOCAL_DEMO=1`, `RECEIVER_FAULTS=1` and a separate control token. `statuses` holds at most 32 pre-business errors; `slow_headers` delays both error and success headers; `commit_delay` is a one-shot delay after committing; `rollback_once` rolls back a new effect; `gate_once` waits after commit for external release, at most 30 seconds. Faults are consumed under a short row lock and waits hold no connection.
 
-Retained inbox keys protect local effects, not arbitrary external side effects. History/inbox cleanup is intentionally absent. Any future retention policy would have to cover replay age plus late remote requests; sender lease expiry does not cancel remote work.
+Retained inbox keys protect local effects, not arbitrary external side effects. Attempt and inbox rows remain stored. A retention policy would need to cover the retry horizon and late requests because sender lease expiry does not cancel remote work.
 
 ## Audit and measurement boundaries
 
