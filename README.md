@@ -111,12 +111,10 @@ After local setup, run the full suite against a separate PostgreSQL test server 
 webhook_compose run --rm tests
 ```
 
-For a self-contained check, the verification runner creates a random Compose project with no host ports, runs the full suite and the focused ingestion test, then removes its databases and volume. No prior setup is needed.
+The ingestion evaluation runs the focused routing, concurrent publication and rollback tests in a new Compose project with no published ports. It needs no prior setup.
 
 ```sh
-python3 experiments/run.py --experiment verification --output experiments/results/my-verification
-cat experiments/results/my-verification/tests.txt
-cat experiments/results/my-verification/subscriptions.txt
+python3 experiments/run.py --experiment ingestion
 ```
 
 The focused test `tests/test_subscriptions.py::test_ingestion_routing` publishes each event twice and checks receipts against the stored delivery rows.
@@ -158,15 +156,12 @@ A 202 receipt contains the acceptance time, event ID and delivery IDs ordered by
 ## Experiments and measured results
 
 ```sh
-# Quick: three paired trials, 60 healthy + 180 noisy deliveries per comparative arm.
-python3 experiments/run.py --mode quick --output experiments/results/my-quick
-# Benchmark: three paired trials, 1,000 healthy + 2,000 noisy deliveries per arm.
-python3 experiments/run.py --mode benchmark --output experiments/results/my-benchmark
-# Individual experiment; choices: crash, duplicate, scheduling, overload, circuits, verification.
-python3 experiments/run.py --experiment crash --output experiments/results/my-crash
+python3 experiments/run.py --mode quick --experiment all --trials 1
+python3 experiments/run.py --mode benchmark --trials 3
+python3 experiments/run.py --experiment crash
 ```
 
-Outputs must be new directories. `--seed`, `--trials`, `--healthy`, `--noisy`, `--stage-seconds` and `--outage-seconds` configure bounded workloads. See [experiment methodology](experiments/README.md) for definitions, limitations, raw evidence and reproduction details.
+The launcher prints its unique output directory. You can supply a new absolute path with `--output`. See [experiment methodology](experiments/README.md) for all six choices, settings, definitions and evidence.
 
 The archived benchmark ran on an Apple M4 (10 logical CPUs, 16 GiB RAM), with lab/database container limits of 4/2 CPUs and 2/1 GiB, Python 3.12.12 and PostgreSQL 17.7. Database fsync, synchronous commit, full-page writes and checksums were enabled. Three paired comparative trials used 1,000 healthy and 2,000 noisy deliveries per arm, identical seeds within each pair and alternating arm order.
 

@@ -18,7 +18,7 @@ The tests use disposable PostgreSQL databases and real HTTP receivers. This matr
 
 ## Archived verification
 
-The [benchmark test log](results/benchmark/tests.txt) and [quick test log](results/quick/tests.txt) each record **252 passing tests**, with no failures or skips. These logs describe the original campaigns. Run the verification command in the methodology for the current suite.
+The [benchmark test log](results/benchmark/tests.txt) and [quick test log](results/quick/tests.txt) each record **252 passing tests**, with no failures or skips. These logs describe the original campaigns. See [current suite instructions](../README.md) for the isolated Compose tests.
 
 The [startup record](results/startup-verification.json) covers fresh bootstrap, repeated restricted-role initialization, documented Compose startup, and API and metrics commands. [Raw-data reconciliation](results/verification.json) records independent checks of 40,483 benchmark and 3,642 quick-mode delivery rows.
 

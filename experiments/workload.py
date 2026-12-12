@@ -1,10 +1,11 @@
 """Bounded offers and a seeded, instrumented instance of the existing dispatcher."""
+import hashlib
 import json
 import os
 import random
 import signal
 import time
-from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
+from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 from threading import Event
 
@@ -14,55 +15,53 @@ from app.settings import load_settings, load_signing_keys
 from app.worker import make_client, send_once
 
 
-def payload(seed, number, size=256):
+def payload(seed, number, kind='experiment', size=256):
     rng = random.Random(seed + number)
-    prefix = json.dumps({'type': 'experiment', 'n': number, 'data': ''}, separators=(',', ':'))
+    prefix = json.dumps({'type': kind, 'n': number, 'data': ''}, separators=(',', ':'))
     return prefix[:-2] + ''.join(rng.choices('abcdef0123456789', k=size-len(prefix))) + '"}'
 
 
-def burst(lab, tenant, count, prefix='cohort'):
-    # Sequential preloading gives identical noisy-first queue order in both arms.
+def publish(lab, item):
+    import httpx
+    raw = payload(lab.seed, item['n'], item['kind']).encode()
+    headers = {**lab.headers(item['tenant']), 'Idempotency-Key': item['key']}
+    item.update(digest=hashlib.sha256(raw).hexdigest(), sent=time.monotonic())
+    if 'due_s' in item:
+        item['lateness_s'] = item['sent'] - (lab.raw['start_mono'] + item['due_s'])
+    try:
+        response = lab.client.post('/v1/events', headers=headers, content=raw)
+        item.update(status=response.status_code, ended=time.monotonic())
+        data = response.json()
+        item.update(reason=data.get('detail'), receipt=data if response.status_code == 202 else None)
+    except httpx.TransportError as exc:
+        item.update(status=0, reason=type(exc).__name__, ended=time.monotonic())
+
+
+def burst(lab, tenant, count, kind='experiment'):
     for n in range(count):
-        result = lab.publish(tenant, f'{prefix}-{tenant}-{n}', payload(lab.seed, n))
-        assert result['status'] == 202, result
+        item = dict(tenant=tenant, kind=kind, n=n, key=f'{tenant}-{kind}-{n}')
+        lab.raw['offers'].append(item)
+        publish(lab, item)
 
 
-def offers(lab, stages, concurrency=8, pending_limit=16):
-    """Independent scheduled offers; never queue more than pending_limit futures."""
-    records, pending = [], set()
-    with ThreadPoolExecutor(max_workers=concurrency) as executor:
-        number = 0
-        for stage, rate, duration in stages:
-            start = time.monotonic()
-            for n in range(int(rate * duration)):
-                due = start + n / rate
-                time.sleep(max(0, due - time.monotonic()))
-                done = {f for f in pending if f.done()}
-                for future in done:
-                    records.append(future.result(timeout=0))
-                pending -= done
-                number += 1
-                tenant = ('alpha', 'beta')[number % 2]
-                item = {'stage': stage, 'tenant': tenant, 'scheduled': lab.now(),
-                        'offer_lateness_s': max(0, time.monotonic()-due), 'pending_before':len(pending)}
-                if len(pending) >= pending_limit:
-                    records.append({**item, 'status': 0, 'reason': 'generator_full'})
-                    continue
-                submitted = time.monotonic()
-                def submit(tenant=tenant, number=number, item=item, submitted=submitted):
-                    began = time.monotonic()
-                    result = lab.publish(tenant, f'offered-{number}', payload(lab.seed, number))
-                    return {**item, **result, 'client_queue_s': began-submitted,
-                            'elapsed_s': time.monotonic()-began}
-                pending.add(executor.submit(submit))
-                lab.sample_if_due()
-            time.sleep(max(0, start + duration - time.monotonic()))
-        while pending:
-            done, pending = wait(pending, timeout=10, return_when=FIRST_COMPLETED)
-            if not done:
-                raise TimeoutError('Submission did not finish in 10 seconds')
-            records.extend(f.result(timeout=0) for f in done)
-    return records
+def offers(lab, schedule):
+    """Use one absolute origin, including across stage boundaries and driver misses."""
+    items = lab.raw['offers'] = [dict(item) for item in schedule]
+    lab.dispatch()
+    pending = set()
+    with ThreadPoolExecutor(max_workers=lab.raw['publishers']) as executor:
+        for item in items:
+            time.sleep(max(0, lab.raw['start_mono'] + item['due_s'] - time.monotonic()))
+            done, pending = wait(pending, timeout=0)
+            for future in done:
+                future.result()
+            if len(pending) == lab.raw['pending_limit']:
+                item.update(reason='driver_full', missed_at=time.monotonic())
+            else:
+                pending.add(executor.submit(publish, lab, item))
+            lab.sample()
+        for future in pending:
+            future.result(timeout=10)
 
 
 def dispatcher():
@@ -81,7 +80,8 @@ def dispatcher():
                 return result
             d = Dispatcher(conn, settings, executor, send, stop,
                            uniform=random.Random(int(os.environ['EXPERIMENT_SEED'])).uniform)
-            emit('dispatcher_ready')
+            emit('dispatcher_ready', settings={k: v for k, v in vars(settings).items()
+                                               if k not in ('database_url', 'tenants')})
             # Preloaded trials release an already initialized dispatcher at a common point.
             release = Path(os.environ['EXPERIMENT_RELEASE'])
             end = time.monotonic() + 300
@@ -92,6 +92,7 @@ def dispatcher():
             triggered = conn.execute('SELECT clock_timestamp() AS t').fetchone()['t']
             emit('dispatcher_released', triggered_at=triggered.isoformat())
             d.run()
+            emit('dispatcher_done', outstanding=len(d.pending))
 
 
 if __name__ == '__main__':

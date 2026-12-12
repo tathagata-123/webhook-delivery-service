@@ -1,269 +1,337 @@
-"""Compact observations and summaries; nearest-rank percentiles, no plotting dependency."""
-import csv
+"""Persist observations first. Derive trial metrics and paired differences from those rows."""
 import gzip
 import json
 import math
 import platform
 import statistics
-from collections import Counter
+from bisect import bisect_right
+from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 
-
-def seconds(value):
-    return datetime.fromisoformat(str(value)).timestamp()
+ROOT = Path('/results')
 
 
-def percentile(values, p):
-    return sorted(values)[max(0, math.ceil(len(values)*p)-1)] if values else None
+def seconds(end, start):
+    return (datetime.fromisoformat(end) - datetime.fromisoformat(start)).total_seconds()
 
 
-def quantiles(values):
-    return {label:percentile(values,p) for label,p in [('p50',.5),('p95',.95),('p99',.99)]}
+def percentile(values, p=0.95):
+    return sorted(values)[math.ceil(len(values)*p)-1] if values else None
 
 
-def save_trial(lab, extra):
-    rows=lab.conn.execute('''SELECT d.id,d.endpoint_id,t.name AS tenant,e.idempotency_key,
-        e.accepted_at,d.state,d.claim_count,d.terminal_at,a.claimed_at AS first_claim
-        FROM deliveries d JOIN events e ON e.id=d.event_id JOIN tenants t ON t.id=d.tenant_id
-        LEFT JOIN attempts a ON a.delivery_id=d.id AND a.claim_number=1
-        WHERE e.idempotency_key NOT LIKE 'warmup-%' ORDER BY e.accepted_at,d.id''').fetchall()
-    arrivals={str(r['delivery_id']):r for r in lab.rc.execute('SELECT * FROM arrivals')}
-    ids={str(r['id']) for r in rows}
-    log=lab.events('dispatcher')
-    calls=[r for r in log if r.get('event')=='outbound_call' and r['delivery_id'] in ids]
-    results=[r for r in log if r.get('event')=='outbound_result' and r['delivery_id'] in ids]
-    receiver_log=[r for r in lab.events('receiver') if str(r.get('delivery_id')) in ids]
-    expected={(str(r['id']),n) for r in rows for n in range(1,r['claim_count']+1)}
-    assert len(calls)==len(expected) and {(r['delivery_id'],r['claim_number']) for r in calls}==expected
-    for attempt in lab.conn.execute('SELECT delivery_id,claim_number,finished_at FROM attempts'):
-        assert attempt['finished_at'], 'Open attempt after drain'
-        if str(attempt['delivery_id']) in ids:
-            expected.remove((str(attempt['delivery_id']),attempt['claim_number']))
-    assert not expected, 'Incomplete attempt history'
-    assert sum(r['event']=='receiver_arrival' for r in receiver_log)==sum(
-        arrivals.get(str(r['id']),{}).get('requests',0) for r in rows), 'Incomplete receiver instrumentation'
-    owners={str(r['id']):r['tenant'] for r in rows}
-    active=set()
-    worker_peaks=Counter()
-    for event in log:
-        if event.get('event')=='dispatcher_ready':
-            active.clear()  # A killed process no longer owns physical workers.
-        identity=(event.get('delivery_id'),event.get('claim_number'))
-        if identity[0] not in owners:
+def save_trial(lab, failure=None):
+    path = ROOT/(lab.name+'.raw.json.gz')
+    raw = lab.raw
+    if failure:
+        diagnostics = dict(error=failure, trial=lab.name, processes={k: p.poll() for k, p in lab.processes.items()})
+        (ROOT/(lab.name+'.failure.json')).write_text(json.dumps(diagnostics))
+        if path.exists():
+            return
+    raw.update(sender=lab.events(), receiver=lab.events('receiver'), api=lab.events('api'), python=platform.python_version())
+    slots = [r for r in raw['sender'] if r['event'] == 'futures']
+    times = [r['monotonic_s'] for r in slots]
+    for s in raw['samples']:
+        i = bisect_right(times, s['at'])
+        s['workers'] = slots[i-1]['outstanding'] if i else 0
+    try:
+        if not hasattr(lab, 'conn'):
+            return
+        raw['database'] = lab.conn.execute("""SELECT version(), current_setting('fsync') AS fsync,
+            current_setting('synchronous_commit') AS synchronous_commit, current_setting('full_page_writes') AS full_page_writes,
+            current_setting('data_checksums') AS data_checksums""").fetchone()
+        raw['quotas'] = lab.conn.execute('''SELECT name, token_rate, token_burst, backlog_cap, endpoint_cap
+                                          FROM tenants ORDER BY name''').fetchall()
+        raw['events'] = lab.conn.execute("""SELECT e.id, t.name AS tenant, idempotency_key AS key, accepted_at,
+            octet_length(raw_payload) AS bytes, encode(sha256(raw_payload),'hex') AS digest FROM events e
+            JOIN tenants t ON t.id=e.tenant_id ORDER BY accepted_at""").fetchall()
+        for table in ('deliveries', 'attempts', 'faults', 'arrivals', 'inbox', 'business'):
+            db = lab.conn if table in ('deliveries', 'attempts') else lab.rc
+            raw[table] = db.execute('SELECT * FROM '+table+' ORDER BY 1,2').fetchall()
+    finally:
+        encoded = json.dumps(raw, default=str)
+        with gzip.open(path, 'xt') as stream:
+            stream.write(encoded)
+    if not failure:
+        metrics = measure(json.loads(encoded))
+        (ROOT/(lab.name+'.json')).write_text(json.dumps(metrics, indent=2))
+        print(lab.name, 'successes', metrics['success'], 'dead', metrics['dead'], flush=True)
+        return metrics
+
+
+def attempt(r):
+    return r['delivery_id'], r['claim_number']
+
+
+def destination(r):
+    return r['endpoint_id'], r['delivery_id']
+
+
+def reconcile(d, trace, attempts):
+    offers = d['offers']
+    accepted = {o['receipt']['event_id']: o for o in offers if o.get('status') == 202}
+    assert set(accepted) == {e['id'] for e in d['events']}
+    for e in d['events']:
+        o = accepted[e['id']]
+        assert all(e[k] == o[k] for k in ('tenant', 'key', 'digest')) and e['bytes'] == 256
+    rows = d['deliveries']
+    assert {(r['event_id'], r['endpoint_id'], r['id']) for r in rows} == {
+        (key, r['endpoint_id'], r['delivery_id']) for key, o in accepted.items() for r in o['receipt']['deliveries']}
+    assert len(rows) == len(accepted)
+    if 'capacity' not in d and d['name'] != 'bucket':
+        assert len(accepted) == len(offers)
+    expected = {(r['id'], n) for r in rows for n in range(1, r['claim_count']+1)}
+    assert set(attempts) == expected and all(a['finished_at'] for a in attempts.values())
+    def ids(event):
+        return Counter(map(attempt, trace[event]))
+    submitted = Counter(attempt(r) for r in trace['futures'] if r['action'] == 'add')
+    calls = ids('outbound_call')
+    assert ids('claim') == Counter(expected)
+    assert ids('settlement') + ids('stale_settlement') == ids('outbound_result')
+    assert ids('outbound_result') <= calls <= submitted <= ids('claim')
+    assert set(ids('settlement')) == {k for k, r in attempts.items() if r['outcome'] != 'lease_expired'}
+    for r in trace['settlement']:
+        assert r['outcome'] == attempts[attempt(r)]['outcome']
+    verified = Counter(map(destination, trace['receiver_arrival']))
+    assert verified == {destination(r): r['requests'] for r in d['arrivals']}
+    assert Counter(map(destination, trace['receiver_commit'])) == Counter(
+        destination(r) for r in trace['receiver_arrival'] if r['simulated_status'] == 204)
+    inbox = set(map(destination, d['inbox']))
+    assert Counter(inbox) == Counter(destination(r) for r in trace['receiver_commit'] if r['inserted'])
+    assert Counter(e for e, _ in inbox) == {r['endpoint_id']: r['effects'] for r in d['business']}
+    assert {(r['endpoint_id'], r['id']) for r in rows if r['state'] == 'succeeded'} <= inbox
+    endpoints = {r['id']: r['endpoint_id'] for r in rows}
+    assert verified <= Counter((endpoints[key], key) for key, _ in calls)
+
+
+def occupancy(d, trace, settings, m):
+    active, peak, used = {}, Counter(), Counter()
+    for r in trace['futures']:
+        key, at = attempt(r), r['monotonic_s']
+        endpoint = d['endpoints'][r['endpoint_id']]
+        if r['action'] == 'add':
+            assert key not in active
+            active[key] = at, endpoint
+            counts = Counter(label for _, name in active.values() for label in (name, name.split('.')[0]))
+            peak |= counts
+        else:
+            start, name = active.pop(key)
+            assert name == endpoint and start <= at
+            for label in (name, name.split('.')[0]):
+                used[label] += at - start
+        assert len(active) == r['outstanding'] <= settings['workers']
+        if 'exit_mono' in d and at <= d['exit_mono']:  # The single killed worker has no remove event.
+            assert len(active) == 1
+            for label in (endpoint, endpoint.split('.')[0]):
+                used[label] += d['exit_mono'] - at
+            active.clear()
+    assert not active and trace['dispatcher_done'][-1]['outstanding'] == 0
+    for label, n in peak.items():
+        assert n <= settings['endpoint_concurrency' if '.' in label else 'tenant_concurrency']
+        m[label+'.peak'], m[label+'.slot_s'] = n, used[label]
+    end = max((r['monotonic_s'] for r in trace['futures'] + trace['expiry']), default=d['start_mono'])
+    m['peak_workers'] = max((r['outstanding'] for r in trace['futures']), default=0)
+    m['slot_window_s'] = end - d['start_mono']
+    m['idle_slot_s'] = settings['workers']*m['slot_window_s'] - sum(v for k, v in used.items() if '.' in k)
+    return end
+
+
+def live(d, m, end, settings):
+    stage, samples = d['stage_s'], d['samples']
+    sent = [o for o in d['offers'] if 'sent' in o]
+    last = max((o['sent'] for o in sent), default=d['start_mono'])
+    before = [s['total'] for s in samples if s['at'] < d['start_mono'] + stage]
+    post = d['start_mono'] + 2*stage
+    recovery = None
+    for s in reversed(samples):
+        if post <= s['at'] <= last:
+            if not before or s['total'] > max(before):
+                break
+            recovery = s['at'] - post
+    m.update(recovery_s=recovery, pre_peak=max(before, default=None), drain_s=max(0, end-last) if sent else None,
+             peak_backlog=max(s['total'] for s in samples), lateness_p95=percentile([o['lateness_s'] for o in sent]))
+    assert m['peak_backlog'] <= settings['global_cap']
+    for quota in d['quotas']:
+        name = quota['name']
+        peak = max(t['outstanding'] for s in samples for t in s['tenants'] if t['name'] == name)
+        assert peak <= quota['backlog_cap']
+        m[name+'.peak_backlog'] = peak
+    assert all(o.get('reason') != 'tenant_rate' for o in sent)
+
+
+def outage(d, trace, attempts, settings, m):
+    start, cutoff = d['outage_start'], d['outage_end']
+    alpha, = [key for key, name in d['endpoints'].items() if name == 'alpha.slow']
+    ids = {r['id'] for r in d['deliveries'] if r['endpoint_id'] == alpha}
+    trigger = trace['dispatcher_released'][0]['triggered_at']
+    m['release_lag_s'] = seconds(trigger, start)
+    assert 0 <= m['release_lag_s'] < seconds(cutoff, start)
+    failed, restored = [], set()
+    for r in trace['receiver_arrival']:
+        alpha_request = r['endpoint_id'] == alpha
+        unavailable = alpha_request and seconds(r['decided_at'], start) >= 0 > seconds(r['decided_at'], cutoff)
+        assert r['simulated_status'] == (503 if unavailable else 204)
+        if unavailable:
+            failed.append(r['delivery_id'])
+        elif alpha_request and seconds(r['decided_at'], cutoff) >= 0:
+            restored.add(r['delivery_id'])
+    healthy = {attempt(r): attempts[attempt(r)]['finished_at'] for r in trace['settlement']
+               if r['delivery_id'] in restored and r['state'] == 'succeeded' and attempts[attempt(r)]['status'] == 204}
+    m.update(outage_503=len(failed), distinct_hit=len(set(failed)), amplification=len(failed)/m['alpha.n'],
+             detection_s=min((seconds(t, cutoff) for t in healthy.values()), default=None), probe_closure_s=None)
+    if not settings['circuit_breaker_enabled']:
+        assert not any(k.startswith('circuit_') for k in trace)
+        return
+    active, opened, probe = set(), None, None
+    failures = 0
+    for r in d['sender']:
+        event, at = r['event'], r['monotonic_s']
+        if event == 'settlement' and r['delivery_id'] in ids and opened is None and r['outcome'] == 'http_503':
+            failures += 1
+        if event == 'claim' and r['delivery_id'] in ids:
+            assert probe is None
+            if opened is not None:
+                assert not active and at >= opened + settings['circuit_breaker_cooldown_seconds']
+        if r.get('endpoint_id') != alpha:
             continue
-        if event['event']=='outbound_call':
-            active.add(identity)
-            for tenant,n in Counter(owners[delivery] for delivery,_ in active).items():
-                worker_peaks[tenant]=max(worker_peaks[tenant],n)
-        elif event['event']=='outbound_result':
-            active.remove(identity)
-    raw=[]
+        if event == 'futures':
+            (active.add if r['action'] == 'add' else active.remove)(attempt(r))
+        elif event == 'circuit_probe_started':
+            probe, = active
+            probe_start = at
+            assert opened is not None
+        elif event == 'circuit_closed':
+            assert active == {probe} and probe in healthy
+            m['probe_closure_s'] = at - probe_start
+            opened = probe = None
+        elif event in ('circuit_opened', 'circuit_reopened'):
+            if event == 'circuit_opened':
+                assert opened is None and failures == r['failure_count'] == settings['circuit_breaker_failure_threshold']
+            else:
+                assert active == {probe}
+            opened, probe = at, None
+    assert probe is None and bool(trace['circuit_opened']) == (failures >= settings['circuit_breaker_failure_threshold'])
+    m['probes'] = len(trace['circuit_probe_started'])
+
+
+def measure(d):
+    trace = defaultdict(list)
+    for r in d['sender'] + d['receiver']:
+        trace[r['event']].append(r)
+    settings = trace['dispatcher_ready'][0]['settings']
+    attempts = {attempt(r): r for r in d['attempts']}
+    reconcile(d, trace, attempts)
+    rows, offers = d['deliveries'], d['offers']
+    responses = Counter(o['status'] for o in offers if 'sent' in o)
+    m = dict(planned=len(offers), sent=responses.total(), accepted=responses[202], misses=sum('missed_at' in o for o in offers),
+             rejected_429=responses[429], rejected_503=responses[503],
+             other=sum(v for k, v in responses.items() if k not in (202, 429, 503)),
+             claims=len(attempts), starts=len(trace['outbound_call']), ends=len(trace['outbound_result']),
+             verified=len(trace['receiver_arrival']), inbox=len(d['inbox']), effects=sum(r['effects'] for r in d['business']))
+    reasons = Counter(o['reason'] for o in offers if o.get('status') in (429, 503))
+    assert None not in reasons and m['planned'] == m['sent'] + m['misses']
+    m.update(reasons)
+    assert m['sent'] == m['accepted'] + m['rejected_429'] + m['rejected_503'] + m['other']
+    events = {e['id']: e for e in d['events']}
+    states = Counter(r['state'] for r in rows)
+    m.update(n=len(rows), success=states['succeeded'], dead=states['dead'], censored=states['ready']+states['leased'],
+             unclaimed=sum(not r['claim_count'] for r in rows))
+    cohorts = defaultdict(list)
     for r in rows:
-        raw.append({**r,'receiver_requests':arrivals.get(str(r['id']),{}).get('requests',0),
-            'latency_s':(r['terminal_at']-r['accepted_at']).total_seconds() if r['state']=='succeeded' else None,
-            'first_claim_s':(r['first_claim']-r['accepted_at']).total_seconds() if r['first_claim'] else None,
-            'release_wait_s':seconds(r['first_claim'])-seconds(lab.release) if r['first_claim'] else None})
-    tenants={}
-    for tenant in sorted({r['tenant'] for r in raw}):
-        cohort=[r for r in raw if r['tenant']==tenant]
-        success=[r for r in cohort if r['state']=='succeeded']
-        end=max([seconds(r['terminal_at']) for r in cohort if r['terminal_at']] or [seconds(lab.now())])
-        duration=max(.000001,end-seconds(lab.release))
-        tenant_ids={str(r['id']) for r in cohort}
-        tenants[tenant]={'accepted_events':len({r['idempotency_key'] for r in cohort}),
-            'deliveries':len(cohort),'succeeded':len(success),
-            'dead':sum(r['state']=='dead' for r in cohort),
-            'unresolved':sum(r['state'] in ('ready','leased') for r in cohort),
-            'latency_s':quantiles([r['latency_s'] for r in success]),
-            'first_claim_s':quantiles([r['first_claim_s'] for r in cohort if r['first_claim_s'] is not None]),
-            'release_wait_s':quantiles([r['release_wait_s'] for r in cohort if r['release_wait_s'] is not None]),
-            'throughput_s':len(success)/duration,'measurement_seconds':duration,
-            'claims':sum(r['claim_count'] for r in cohort),'receiver_requests':sum(r['receiver_requests'] for r in cohort),
-            'outbound_calls':sum(r['delivery_id'] in tenant_ids for r in calls),
-            'peak_outbound_workers':worker_peaks[tenant],
-            'claim_amplification':sum(r['claim_count'] for r in cohort)/len(cohort),
-            'request_amplification':sum(r['receiver_requests'] for r in cohort)/len(cohort),
-            'oldest_due_s':max([float(t['oldest']) for s in lab.samples for t in s['tenants'] if t['name']==tenant] or [0]),
-            'peak_backlog':max([t['outstanding'] for s in lab.samples for t in s['tenants'] if t['name']==tenant] or [0])}
-    peaks=[r['peak'] for r in log if r.get('event')=='futures']
-    assert max(peaks or [0])<=int(lab.env['WORKERS'])
-    assert all(t['unresolved']==0 and t['dead']==0 for t in tenants.values()), tenants
-    # Every accepted logical destination must have exactly one inbox row after healthy drain.
-    inbox={str(r['delivery_id']) for r in lab.rc.execute('SELECT delivery_id FROM inbox')}
-    assert ids<=inbox
-    total_inbox=lab.rc.execute('SELECT count(*) AS n FROM inbox').fetchone()['n']
-    effects=lab.rc.execute('SELECT COALESCE(sum(effects),0) AS n FROM business').fetchone()['n']
-    assert total_inbox==effects
-    metadata={k:lab.env[k] for k in ('WORKERS','TENANT_CONCURRENCY','ENDPOINT_CONCURRENCY','GLOBAL_CAP',
-        'DELIVERY_LIFETIME','MAX_CLAIMS','LEASE_SECONDS','RETRY_BASE','RETRY_CAP','POLL_INTERVAL','SCHEDULING_POLICY',
-        'CIRCUIT_BREAKER_ENABLED','CIRCUIT_BREAKER_FAILURE_THRESHOLD','CIRCUIT_BREAKER_COOLDOWN_SECONDS')}
-    shape, = lab.conn.execute('''SELECT DISTINCT octet_length(e.raw_payload) AS payload_bytes, count(*) AS fanout
-        FROM events e JOIN deliveries d ON d.event_id=e.id GROUP BY e.id''').fetchall()
-    metadata.update(seed=lab.seed,python=platform.python_version(),**shape,
-        tenant_quotas=lab.conn.execute('SELECT name,token_rate,token_burst,backlog_cap,endpoint_cap FROM tenants ORDER BY name').fetchall(),
-        postgres=lab.conn.execute('SELECT version() AS v').fetchone()['v'],
-        durability={k:lab.conn.execute('SHOW '+k).fetchone()[k] for k in ('fsync','synchronous_commit','full_page_writes','data_checksums')})
-    record={'name':lab.name,'mode':lab.args.mode,'release_at':lab.release,'config':metadata,'tenants':tenants,
-        'peak_workers':max(peaks or [0]), 'peak_global_backlog':max([sum(t['outstanding'] for t in s['tenants']) for s in lab.samples] or [0]),
-        'receiver_inbox_total':total_inbox,'receiver_effects_total':effects,
-        'samples':lab.samples,**extra}
-    if 'enabled' in extra or 'policy' in extra:
-        record['pending_events'] = [r for r in log if r['event'] == 'futures' and r['delivery_id'] in ids]
-    if 'enabled' in extra:
-        transitions=[r for r in log if r.get('event','').startswith('circuit_')]
-        record['transitions']=transitions
-        record['transition_counts']=dict(Counter(r['event'] for r in transitions))
-        unhealthy={str(r['id']) for r in raw if r['tenant']=='alpha'}
-        start,end=seconds(extra['outage_at']),seconds(extra['recovered_at'])
-        # The last release starts the cohort. The first was for warmup.
-        trigger=next(r['triggered_at'] for r in reversed(log) if r['event']=='dispatcher_released')
-        record['trigger_at']=trigger
-        record['trigger_lag_s']=seconds(trigger)-start
-        assert start<=seconds(trigger)<end, 'Dispatcher missed the outage'
-        decisions=[r for r in receiver_log if r['event']=='receiver_arrival']
-        record['receiver_decisions']=decisions
-        for r in decisions:
-            unavailable=r['delivery_id'] in unhealthy and start<=seconds(r['decided_at'])<end
-            assert r['simulated_status']==(503 if unavailable else 204)
-        record['outage_receiver_requests']=sum(r['simulated_status']==503 for r in decisions)
-        record['failed_requests']=sum(r.get('status')==503 for r in results)
-        assert record['failed_requests']==record['outage_receiver_requests']>0
-        record['outbound_results']=dict(Counter(r['outcome'] for r in results))
-        record['outage_claims']=sum(r.get('event')=='claim' and r.get('delivery_id') in unhealthy and
-                                    start<=seconds(r['at'])<end for r in log)
-        resumed=[seconds(r['at']) for r in results if r['delivery_id'] in unhealthy and r.get('status')==204 and seconds(r['at'])>=end]
-        record['resume_after_recovery_s']=min(resumed)-end if resumed else None
-        if extra['enabled']:
-            assert all(record['transition_counts'].get(k,0)>0 for k in ('circuit_opened','circuit_probe_started','circuit_reopened','circuit_closed'))
-            assert next(r for r in transitions if r['event']=='circuit_opened')['failure_count']==3
-            for transition in transitions:
-                if transition['new_state']=='OPEN':
-                    at=seconds(transition['at'])
-                    assert not any(r.get('event')=='claim' and r.get('delivery_id') in unhealthy and
-                                   at<=seconds(r['at'])<at+1.99 for r in log), 'Claim during cooldown'
-            for i,transition in enumerate(transitions):
-                if transition['new_state']=='HALF_OPEN':
-                    until=seconds(transitions[i+1]['at'])
-                    # The probe's own claim precedes its HALF_OPEN transition.
-                    assert not any(r.get('event')=='claim' and r.get('delivery_id') in unhealthy and
-                        seconds(transition['at'])<seconds(r['at'])<until for r in log), 'Extra half-open claim'
-    if 'offers' in record:
-        offers=record.pop('offers')
-        record['admission']=dict(Counter(str(r['status'])+':'+r['reason'] for r in offers))
-        for r in offers:
-            receipt=r.pop('receipt',None)
-            r['accepted_deliveries']=len(receipt['deliveries']) if receipt else 0
-            r['event_id']=receipt['event_id'] if receipt else None
-        fields=sorted({k for r in offers for k in r})
-        with gzip.open(lab.output/(lab.name+'-offers.csv.gz'),'wt') as stream:
-            writer=csv.DictWriter(stream,fieldnames=fields)
-            writer.writeheader()
-            writer.writerows(offers)
-        if 'stages' in record:
-            record['stage_rates']={}
-            for stage,rate,duration in record['stages']:
-                obs=[r for r in offers if r['stage']==stage]
-                begin=min(seconds(r['scheduled']) for r in obs)
-                successes=sum(r['terminal_at'] is not None and r['state']=='succeeded' and
-                              begin<=seconds(r['terminal_at'])<begin+duration for r in raw)
-                record['stage_rates'][stage]={'target_offers_s':rate,'offers_s':len(obs)/duration,
-                    'accepted_events_s':sum(r['status']==202 for r in obs)/duration,
-                    'accepted_deliveries_s':sum(r['accepted_deliveries'] for r in obs)/duration,
-                    'successful_deliveries_s':successes/duration,
-                    'responses':dict(Counter(str(r['status'])+':'+r['reason'] for r in obs)),
-                    'missed':sum(r['status']==0 for r in obs),'max_offer_lateness_s':max(r['offer_lateness_s'] for r in obs)}
-    with gzip.open(lab.output/(lab.name+'.csv.gz'),'wt') as stream:
-        writer=csv.DictWriter(stream,fieldnames=list(raw[0]) if raw else [])
-        writer.writeheader()
-        writer.writerows(raw)
-    (lab.output/(lab.name+'.json')).write_text(json.dumps(record,default=str,indent=2)+'\n')
-    print(json.dumps({'completed':lab.name,'tenants':tenants,'peak_workers':record['peak_workers']},default=str),flush=True)
-    return record
+        e = events[r['event_id']]
+        first = attempts.get((r['id'], 1))
+        item = (r, e['accepted_at'], first['claimed_at'] if first else None)
+        cohorts[e['tenant']+'.'].append(item)
+        if d.get('group') == 'endpoint':
+            cohorts[d['endpoints'][r['endpoint_id']]+'.'].append(item)
+    for group, items in cohorts.items():
+        success = [(r['terminal_at'], accepted) for r, accepted, _ in items if r['state'] == 'succeeded']
+        values = dict(n=len(items), success=len(success), dead=sum(r['state'] == 'dead' for r, _, _ in items),
+                      censored=sum(not r['terminal_at'] for r, _, _ in items), unclaimed=sum(not t for _, _, t in items),
+                      latency_p95=percentile([seconds(end, a) for end, a in success]),
+                      wait_p95=percentile([seconds(t, a) for _, a, t in items if t]))
+        if 'capacity' not in d:
+            values.update(release_wait_p95=percentile([seconds(t, d['release']) for _, _, t in items if t]),
+                          completion_p95=percentile([seconds(end, d['release']) for end, _ in success]))
+        m.update({group+k: v for k, v in values.items()})
+    duration = max((seconds(r['terminal_at'], d['release']) for r in rows if r['terminal_at']), default=0)
+    m['measurement_s'] = duration if duration > 0 and not m['censored'] else None
+    m['throughput'] = m['success']/duration if m['measurement_s'] else None
+    end = occupancy(d, trace, settings, m)
+    if 'capacity' in d:
+        live(d, m, end, settings)
+    if d['name'] == 'crash':
+        m['reclaim_after_expiry_s'] = seconds(d['attempts'][1]['claimed_at'], d['attempts'][0]['lease_until'])
+    if d['name'] == 'bucket':
+        m['refill_s'] = seconds(offers[-1]['last_refill'], offers[1]['last_refill'])
+    if 'outage_end' in d:
+        outage(d, trace, attempts, settings, m)
+    return m
+
+
+def inputs(d):
+    plan = [(o['tenant'], o['key'], o['kind'], o['n'], o.get('due_s'), o.get('digest'), 'sent' in o) for o in d['offers']]
+    settings = next(r['settings'] for r in d['sender'] if r['event'] == 'dispatcher_ready')
+    setting = dict(scheduling='scheduling_policy', tenant='tenant_concurrency', endpoint='endpoint_concurrency',
+                   overload='global_cap', circuits='circuit_breaker_enabled')[d['group']]
+    settings.pop(setting)
+    if d['group'] == 'overload':
+        for q in d['quotas']:
+            q.pop('backlog_cap')
+    delays = sorted((d['endpoints'][r['endpoint_id']], r['slow_headers'], seconds(r['outage_end'], r['outage_start']))
+                    for r in d['faults'])
+    return dict(seed=d['seed'], offers=plan, settings=settings, quotas=d['quotas'], delays=delays, order=d['order'])
 
 
 def report(root):
-    records=[json.loads(p.read_text()) for p in sorted(root.glob('*.json')) if p.name!='host.json']
-    lines=['# Measured experiment results','',
-        'Nearest-rank percentiles (`sorted[ceil(p*n)-1]`); seconds throughout. Success-only latency is event acceptance → durable success. '
-        'First-claim wait starts at acceptance; release-wait starts at the common dispatcher release. '
-        'Throughput is successes / (last cohort terminal time − release). Warmups are excluded. '
-        'Dead and unresolved counts are always reported. Samples of due-queue age/backlog are observational; transaction tests prove hard limits.','',
-        'Each trial records its seed in the configuration. Paired arms alternate order. '
-        'Quick samples have weak p99 estimates; benchmark defaults collect 1,000 healthy completions per arm. '
-        'These are local container measurements, not capacity guarantees.','',
-        '| Trial | Tenant | Accepted / success / dead / unresolved | p50 / p95 / p99 latency | p95 release wait | Success/s | Claims / receiver requests | Peak workers |',
-        '|---|---|---|---|---|---|---|---|']
-    for r in records:
-        for tenant,t in r['tenants'].items():
-            fmt=lambda v: f'{v:.3f}' if v is not None else '—'
-            lines.append(f"| {r['name']} | {tenant} | {t['deliveries']} / {t['succeeded']} / {t['dead']} / {t['unresolved']} | "+
-                ' / '.join(fmt(t['latency_s'][p]) for p in ('p50','p95','p99'))+
-                f" | {fmt(t['release_wait_s']['p95'])} | {t['throughput_s']:.2f} | {t['claims']} / {t['receiver_requests']} | {r['peak_workers']} |")
-    lines+=['','## Median and range across trials','',
-        'Each cell is median [minimum, maximum]. These are trial summaries, not confidence intervals.','',
-        '| Arm | Tenant | p50 latency | p95 latency | p99 latency | Success/s |','|---|---|---|---|---|---|']
-    groups={}
-    for r in records:
-        arm=('scheduling '+r['policy']) if 'policy' in r else ('circuits '+str(r['enabled'])) if 'enabled' in r else None
-        if arm:
-            for tenant,t in r['tenants'].items():
-                groups.setdefault((arm,tenant),[]).append(t)
-    for (arm,tenant),items in sorted(groups.items()):
-        cells=[]
-        for key in ('p50','p95','p99','throughput_s'):
-            values=[t[key] if key=='throughput_s' else t['latency_s'][key] for t in items]
-            cells.append(f'{statistics.median(values):.3f} [{min(values):.3f}, {max(values):.3f}]')
-        lines.append(f'| {arm} | {tenant} | '+' | '.join(cells)+' |')
-    lines+=['','## Paired comparisons','']
-    improvements=[]
-    for fifo in [r for r in records if r.get('policy')=='fifo']:
-        fair=next(r for r in records if r.get('policy')=='fair' and r['trial']==fifo['trial'])
-        a,b=fifo['tenants']['beta']['latency_s']['p95'],fair['tenants']['beta']['latency_s']['p95']
-        improvements.append(100*(a-b)/a)
-        lines.append(f"- Scheduling trial {fifo['trial']}: Beta p95 {a:.3f} → {b:.3f}s ({improvements[-1]:.1f}% lower).")
-    if improvements:
-        lines.append(f'- Paired Beta p95 reduction: median {statistics.median(improvements):.1f}%, range {min(improvements):.1f}–{max(improvements):.1f}%.')
-    circuit_reductions=[]
-    for off in [r for r in records if r.get('enabled') is False]:
-        on=next(r for r in records if r.get('enabled') is True and r['trial']==off['trial'])
-        a,b=off['outage_receiver_requests'],on['outage_receiver_requests']
-        circuit_reductions.append(100*(a-b)/a)
-        lines.append(f"- Circuit trial {off['trial']}: outage arrivals {a} → {b}; healthy p95 "
-                     f"{off['tenants']['beta']['latency_s']['p95']:.3f} → {on['tenants']['beta']['latency_s']['p95']:.3f}s; "
-                     f"resume after recovery {off['resume_after_recovery_s']:.3f} → {on['resume_after_recovery_s']:.3f}s.")
-        lines.append(f"  Enabled transitions: `{on['transition_counts']}`. Cooldown and single-probe trace checks passed.")
-    if circuit_reductions:
-        lines.append(f'- Outage arrival reduction: median {statistics.median(circuit_reductions):.1f}%, range {min(circuit_reductions):.1f}–{max(circuit_reductions):.1f}%.')
-    for r in records:
-        if r['name']=='crash':
-            lines+=['',f"SIGKILL recovery: same delivery ID, claim 1 → 2, {r['recovery_from_restart_s']:.3f}s restart-to-success; "
-                       f"{r['recovery_after_expiry_s']:.3f}s expiry-to-reclaim. One receiver business effect."]
-        if r['name']=='duplicate':
-            lines+=['','Lost response: actual six-second post-commit response delay exceeded the five-second read timeout; '
-                       'timeout → retry → success, two verified arrivals and one inbox/business effect. '
-                       'Receiver deduplication protects local effects within retained identity scope; this is not universal exactly-once delivery.']
-        if r['name']=='overload':
-            lines+=['',f"Measured capacity {r['estimated_capacity_s']:.2f}/s; peak global backlog {r['peak_global_backlog']}/30, "
-                       f"peak workers {r['peak_workers']}/4; drain {r['drain_seconds']:.3f}s"+
-                       (' (includes dispatcher shutdown; upper bound)' if 'drain_started_at' not in r else '')+
-                       f". Admission counts: `{r['admission']}`.",
-                       '', '| Stage | Offered/s | Accepted/s | Success/s | Responses |','|---|---|---|---|---|']
-            for stage,s in r['stage_rates'].items():
-                lines.append(f"| {stage} | {s['offers_s']:.2f} | {s['accepted_events_s']:.2f} | {s['successful_deliveries_s']:.2f} | {s['responses']} |")
-    lines+=['','## Evidence and limits','',
-        'Each trial JSON contains configuration, durability settings, sample counts, queue observations and relevant timelines. '
-        'The adjacent gzip CSV contains every cohort delivery, including its state and claim count; offer CSVs retain every scheduled offer and rejection. '
-        '`host.json` records the source commit/dirty state and host/container resources.','',
-        'Fair scheduling distributes new opportunities and cannot preempt active HTTP requests. Circuit state is local to one dispatcher; '
-        'cooldown saves failed work but delays recovery detection. Receiver arrival logs are verified requests; outbound-call instrumentation is '
-        'a sender observation, and a claim alone proves neither. Receiver business totals include the two healthy warmups in circuit trials.','',
-        'The full suite separately exercises PostgreSQL lease and attempt checks, pre-send crash exhaustion, atomic admission races, '
-        'terminal states, deadlines and expired-but-running worker accounting. '
-        'A dispatcher kill alone is not evidence of stale-result fencing.']
+    lines = ['# Local evaluations', '', 'Seconds, deliveries/s and slot-seconds. Sampled backlog peaks are lower bounds.',
+             'Circuit detection uses committed settlements with finished_at as a pre-commit proxy. A dash means unobserved.', '']
+    for path in sorted(root.glob('*.txt')):
+        lines.append(f'- {path.stem} checks — {path.read_text().splitlines()[-1].strip("= ")}')
+    trials, differences, counts = [], defaultdict(list), Counter()
+    pairs = defaultdict(dict)
+    minimum = 3 if json.loads((root/'host.json').read_text())['options']['mode'] == 'benchmark' else 1
+    for path in sorted(root.glob('*.raw.json.gz')):
+        with gzip.open(path, 'rt') as stream:
+            d = json.load(stream)
+        m = json.loads((root/(d['name']+'.json')).read_text())
+        if 'group' in d:
+            pairs[(d['group'], d['trial'], *d['contrast'])][d['arm']] = inputs(d), m
+        else:
+            lines.append(f"- {d['name']} — {m['success']} succeeded, {m['dead']} dead, "
+                         f"verified arrivals {m['verified']}, effects {m['effects']}")
+
+    for (group, trial, a, b), arms in pairs.items():
+        x, left = arms[a]
+        y, right = arms[b]
+        mismatch = [k for k in x if x[k] != y[k]]
+        complete = not mismatch and left['throughput'] is not None and right['throughput'] is not None
+        counts[group] += int(complete)
+        delta = {k: right[k]-v for k, v in left.items() if v is not None and right.get(k) is not None}
+        trials.append(dict(group=group, trial=trial, order=x['order'], contrast=[a,b], matched=not mismatch, mismatch=mismatch,
+                           included=complete, baseline=left, comparison=right, difference=delta))
+        lines.extend(['', f'## {group} {trial} ({" then ".join(x["order"])})', ''])
+        if not complete:
+            lines.append(f'Excluded — {mismatch or "incomplete window"}. See the raw schedules.\n')
+        lines.extend([f'| Metric | {a} | {b} | {b} − {a} |', '|---|---:|---:|---:|'])
+        show = {'success', 'dead', 'censored', 'throughput', 'idle_slot_s', 'recovery_s', 'drain_s',
+                'amplification', 'detection_s', 'outage_503', 'distinct_hit', 'probe_closure_s'}
+        if group == 'overload':
+            show.update(('planned', 'sent', 'accepted', 'rejected_429', 'rejected_503', 'misses', 'other'))
+        for k in sorted(left.keys() | right.keys()):
+            if complete and k in delta:
+                differences[group, k].append(delta[k])
+            if k in show or k.endswith(('latency_p95', 'release_wait_p95', 'peak_backlog')):
+                cells = ['—' if v is None else f'{v:.5g}' for v in (left.get(k), right.get(k), delta.get(k))]
+                lines.append(f'| {k} | ' + ' | '.join(cells) + ' |')
+    ranges = {f'{g}.{k}': dict(n=len(v), median=statistics.median(v), low=min(v), high=max(v))
+              for (g, k), v in differences.items()}
+    if trials:
+        lines.extend(['', '## Paired differences', '', 'Median [minimum, maximum] across included pairs.', ''])
+        for k, r in ranges.items():
+            if k.endswith(('.throughput', '.latency_p95', '.amplification', '.detection_s', '.idle_slot_s', '.recovery_s')):
+                lines.append(f"- {k} ({r['n']}) {r['median']:+.5g} [{r['low']:+.5g}, {r['high']:+.5g}]")
+    (root/'pairs.json').write_text(json.dumps(dict(trials=trials, differences=ranges), indent=2))
     (root/'SUMMARY.md').write_text('\n'.join(lines)+'\n')
-
-
-if __name__=='__main__':
-    import sys
-    report(Path(sys.argv[1]))
+    if any(n < minimum for n in counts.values()):
+        raise ValueError('Insufficient complete matched pairs')

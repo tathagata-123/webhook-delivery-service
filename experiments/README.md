@@ -1,74 +1,51 @@
-# Experiment methodology
+# Six local evaluations
 
-Run from the repository root with Docker Compose v2 and host Python 3. The host launcher uses only the standard library; the pinned application image supplies experiment dependencies.
-
-```sh
-python3 experiments/run.py --mode quick --output experiments/results/reproduce-quick
-python3 experiments/run.py --mode benchmark --output experiments/results/reproduce-benchmark
-python3 experiments/run.py --experiment crash --output experiments/results/reproduce-crash
-python3 experiments/run.py --experiment duplicate --output experiments/results/reproduce-duplicate
-python3 experiments/run.py --experiment scheduling --mode benchmark --output experiments/results/reproduce-scheduling
-python3 experiments/run.py --experiment overload --output experiments/results/reproduce-overload
-python3 experiments/run.py --experiment circuits --mode benchmark --output experiments/results/reproduce-circuits
-python3 experiments/run.py --experiment verification --output experiments/results/reproduce-verification
-```
-
-Each output directory must be new. `--seed` defaults to 20261202; `--trials` to 3. Quick comparative cohorts contain 180 noisy/60 healthy deliveries; benchmark cohorts contain 2,000/1,000. Override with `--noisy` and `--healthy`. `--stage-seconds` defaults to 4, `--outage-seconds` to 5, trial drain timeout to 180 seconds, overall timeout to 1,800 seconds. CLI bounds prevent accidental unbounded runs.
-
-The random Compose project has an exclusive named PostgreSQL volume, no host ports, a 2 CPU/1 GiB database limit and 4 CPU/2 GiB lab limit. Each arm creates new UUID-named sender and receiver databases, provisions the existing restricted runtime roles, starts real API/receiver/dispatcher processes and drops only its own databases after shutdown. Private fixture files live on container tmpfs. The lab creates local endpoints via the API and uses the returned IDs to configure faults through isolated receiver SQL. The launcher removes only its random project/volume in `finally`. Existing developer databases, volumes and `.local` files are never reset. If a host is forcibly powered off, inspect Docker projects named `webhook-exp-*` before manually removing an abandoned experiment project.
-
-`run.py` owns environment/process lifetimes and scenarios. `workload.py` generates fixed-size seeded payloads, bounded API offers and a seeded instance of the existing `Dispatcher`. `report.py` captures database observations and generates Markdown from raw observations. No scheduling, retry or admission policy is reimplemented in experiments.
-
-## Scenarios
-
-| Scenario | Configuration and verification |
-|---|---|
-| Crash | One worker, 2-second lease, circuits disabled. Gate the receiver after commit, read the open attempt, kill the dispatcher and wait for exit. Release the gate and restart. Verify the same ID with a higher claim number, success, two arrivals and one effect. JSON includes crash, restart, lease, reclaim and success timestamps. |
-| Lost response | One worker, 15-second lease, circuits disabled. Receiver commits then delays its first response headers six seconds, exceeding the real five-second HTTP read timeout. Retry sends the same ID; timeout then success, two verified arrivals, one inbox key and effect. |
-| Scheduling | Three paired trials plus healthy-only baselines. Alpha preloaded before Beta; same payload sequence/seed, fan-out one, eight workers and nonbinding tenant/endpoint caps of eight. Alpha headers take 60 ms, Beta 5 ms; circuits off. Alternate FIFO/fair arm order. |
-| Overload | Estimate capacity from a saturated healthy queue at four workers/60 ms receiver delay. Independent traffic stages offer 0.5×/2×/0.5× that estimate, then drain. Fan-out one, token rate/burst 100,000; tenant backlog 20, global 30. Eight API clients, at most 16 pending submissions. Separate 1-token/s, burst-two scenario proves rate rejection and refill. |
-| Circuits | Three paired enabled/disabled arms, alternating order. Healthy warmup, then identical noisy-first preloaded cohorts. After preload and dispatcher readiness, the receiver database sets a continuous 503 interval beginning at release. Alpha delays headers by 150 ms even during the outage. Beta delays them by 5 ms. Eight workers/caps, FIFO, threshold 3, cooldown 2 seconds, max 100 claims, 300-second delivery lifetime. Trace checks forbid cooldown claims and additional HALF_OPEN claims. |
-
-Except the crash lease/worker override and the explicitly documented overload settings, the lab uses a 15-second lease, retry full jitter with base 0.1 second and cap 1 second, 10 ms poll, 100 claims per delivery, and a 300-second start horizon. Each publication, including the rate probe, has a 256-byte typed body and one destination. The report reads both values from the accepted rows. Actual complete configuration, quotas, Python/PostgreSQL versions and durability settings appear in every trial JSON. `host.json` records host hardware, source commit and dirty status. Normal application defaults remain unchanged.
-
-Benchmark p99 has 1,000 healthy completions **per arm and trial**; quick p99 has only 60 and is weak. Three trials are a small local sample even at benchmark size. Receiver delays, persistence, host contention, SQL/HTTP overhead and sequential preloading all affect measured latency. There is no universal throughput guarantee.
-
-## Definitions and evidence
-
-- **End-to-end latency:** event acceptance to recorded successful delivery, only for successes. Dead and unresolved counts are shown alongside it.
-- **First-claim wait:** event acceptance to the first committed claim. **Release wait:** first claim minus common dispatcher release, avoiding different preload durations when comparing scheduling opportunities.
-- **Throughput:** successful cohort deliveries divided by last cohort terminal timestamp minus dispatcher release. It includes drain; stage throughput counts successes within the stage interval.
-- **Observed request amplification:** verified receiver arrivals divided by distinct accepted cohort deliveries. **Claim amplification:** committed claims divided by that cohort count.
-- **Percentiles:** nearest rank, `sorted(values)[ceil(p*n)-1]`. Summaries retain individual trials and paired median/range; there is no averaging of p99 into a stronger statistical guarantee.
-- **Backlog and oldest due age:** sampled about every 100 ms. Due age considers ready, due, unexpired rows within claim budget, including rows temporarily excluded by physical caps or circuits. It is not remote receiver latency.
-- **Worker occupancy** counts local futures until the scheduler processes them, including calls whose leases expired. Samples also include SQL leased counts. New scheduling and circuit trial JSON files retain cohort `pending_events` with monotonic add/remove times, endpoint, tenant, delivery and claim number. Compare these times to circuit transitions within the same dispatcher process.
-
-Circuit JSON records the database release time (`outage_at`), the dispatcher timestamp just before it starts scheduling (`trigger_at`), their difference (`trigger_lag_s`) and the exclusive service restoration cutoff (`recovered_at`). Each verified cohort arrival records `decided_at` and `simulated_status`. A 503 decided during the outage still counts if its headers arrive after restoration. Recovery latency runs from the cutoff to the first observed successful Alpha response.
-
-The sender records outbound calls immediately before `send_once` and matches results by `(delivery_id, claim_number)`. The report reconciles those calls with closed attempts after drain. A claim alone cannot establish that HTTP started. Verified receiver arrivals are independent evidence. Receiver inbox and business records prove committed local effects. The crash and lost-response JSON retain both timelines. Comparative cohorts retain delivery-level CSV with `claim_count` and aggregate observations. No arbitrary response bodies, secrets or payload dumps are retained.
-
-Transaction tests exercise final-slot intake races, rollback during fan-out and debit, capped scheduling and expired future accounting. The experiment reconciles accepted events and destinations against final database rows. Tests separately cover no-match atomic rejection, frozen receipts, tenant isolation and final delivery states. `--experiment verification` runs the full suite and records a separate run of `test_ingestion_routing` in `subscriptions.txt`. The `circuits` arm exercises real HTTP failures and single-probe recovery.
-
-## Interpretation
-
-Fair scheduling grants new opportunities; it cannot preempt active HTTP work. Inspect Alpha as well as Beta, baseline as well as mixed load, acceptance-relative latency as well as release wait, and whole-cohort throughput. Report small or adverse differences.
-
-A circuit may reduce failed requests while delaying detection of a recovered endpoint and increasing its delivery delay. Existing in-flight calls finish; their completions do not close an already OPEN circuit. A successful probe restores normal work. State resets after restart. Focused tests cover deadlines and new publications while a circuit is open.
-
-The cooperating receiver's transactional inbox prevents duplicate local business effects within retained delivery-identity scope. This is **not** universal end-to-end exactly-once delivery. Separate PostgreSQL fencing tests, not the SIGKILL alone, demonstrate rejection of stale ownership.
-
-## Archived campaigns and verification
-
-The archived circuit trials predate continuous database-clock outages. Their original measurements use a replenished sequence of errors. Compare enabled and disabled trials within the same campaign.
-
-- [Benchmark](results/benchmark/SUMMARY.md): all five experiments, three paired comparative trials, 1,000 healthy completions per arm/trial; 40,483 cohort deliveries reconciled.
-- [Quick mode](results/quick/SUMMARY.md): the small, reproducible demonstration workloads, with weak p99 estimates explicitly labeled.
-- [Startup verification](results/startup-verification.json): original Compose setup, fresh bootstrap/refusal, repeated role initialization, HTTP examples, metrics, enabled circuits, and the original tests in a temporary repository copy.
-
-Raw CSVs are gzip-compressed without dropping rows. For example:
+Use host Python 3 and Docker Compose v2 from the repository root. Docker supplies Python 3.12 and the pinned application dependencies. The [full regression suite](../README.md) runs separately with `webhook_compose run --rm tests` after local setup. These commands need no installed stack.
 
 ```sh
-gzip -dc experiments/results/benchmark/scheduling-0-fifo.csv.gz | head -5
+python3 experiments/run.py --mode quick --experiment all --trials 1
+python3 experiments/run.py --experiment ingestion
+python3 experiments/run.py --experiment crash
+python3 experiments/run.py --experiment scheduling
+python3 experiments/run.py --experiment overload
+python3 experiments/run.py --experiment isolation
+python3 experiments/run.py --experiment circuits
+python3 experiments/run.py --mode benchmark --experiment all --trials 3 --seed 20261202 --timeout 1800
 ```
 
-The original benchmark's drain measurement includes dispatcher shutdown and is an upper bound on the final queue-draining period. The final quick runner also records the exact last-terminal minus drain-start duration. Quick results additionally retain per-tenant peak outbound worker observations; benchmark worker peaks refer to the dispatcher future map, with per-tenant leased samples available in JSON. Original benchmark CSV observations are unchanged by subsequent report formatting/compression.
+Each invocation prints its own ignored `experiments/results/run-*` directory. To choose a destination, append `--output "$PWD/experiments/results/my-first-run"` once. Supply a new absolute path every time. Creation is exclusive. The launcher records the host commit, dirty flag, arguments, start and resource limits before the lab runs. The lab timeout is an integer from 1 to 7,200 seconds, default 1,800, with separate setup and cleanup time. Each drain has a 180-second bound.
+
+| Mode | Paired trials per comparison | Noisy / healthy preloads | Seconds per live stage |
+|---|---:|---:|---:|
+| quick (default) | 1–10, default 1 | 48 / 16 | 2 |
+| benchmark | 3–10, default 3 | 240 / 80 | 4 |
+
+The default unsigned 32-bit seed is 20261202. Each pair adds its zero-based trial number and alternates execution order. Payload generation and retry jitter use that seed. UUIDs, process timings, SQL scheduling and HTTP completion order vary. One quick pair checks behavior and arithmetic. Even three pairs provide limited evidence about variation on a local machine.
+
+## Boundaries
+
+`run.py` builds a project-specific image, starts a private PostgreSQL server on a new volume and runs the lab with the receiver DNS alias. No ports are published. The lab has 4 CPUs and 2 GiB, PostgreSQL 2 CPUs and 1 GiB. Credentials live in a fresh tmpfs fixture. Every arm uses new UUID databases with separate runtime logins. Only the observer provisions them and configures receiver faults. Processes exit before the lab drops its databases. Teardown removes this project's volume, network, containers and image tag.
+
+The API and receiver are separate processes. `workload.py` releases the real dispatcher on its dedicated advisory-lock session after readiness. It observes synchronous HTTPX calls in the bounded thread pool. There are no warm-ups. The receiver starts empty, so per-endpoint business counts are effect deltas from zero. The lab uses typed 256-byte bodies, one matching endpoint per measured event, FIFO, eight workers, both concurrency caps eight, circuits off, 15-second leases, 20 claims, a 300-second start horizon, 0.1–1 second retry ceilings and a 10 ms poll. Unless specified below, backlog limits and token rate and burst are 100,000. These settings apply only to the evaluations.
+
+## What each group checks
+
+1. **Ingestion.** Targeted pytest exercises the real API and PostgreSQL guard. Two independently blocked requests contest a key with identical or differing bytes. Exact and wildcard matches receive one complete fan-out, a nonmatch receives none, and a later destination leaves the receipt frozen. Check one debit, no debit on rejection, 409 on conflict and rollback from a trigger on the second delivery or after debit. The routing test also covers four event types.
+2. **Crash.** With one worker and a two-second lease, hold the first reply after the signed receiver transaction commits. Check the live lease, inbox and effect. Kill only the dispatcher, wait for exit, release the gate and start its replacement. Keep the original release. Verify expiry, reclaim, repeated arrivals and one local effect for that identity. Two further cases delay the first committed reply six seconds. The five-second HTTP timeout leads to a retry in one. In the other, one allowed claim and a one-second lease leave a dead delivery with an effect and a still-running worker. Drain waits for scheduler terminal evidence and physical removal. Deduplication depends on retaining the cooperating receiver's identity records.
+3. **Scheduling.** Preload Alpha then Beta, with 60 ms and 5 ms header delays. Compare FIFO with fair selection, keeping both caps nonbinding. Read Alpha's cost alongside Beta's wait and overall throughput. Separate held-future tests cover eligibility, idle tenants, rotation, wrap and retries.
+4. **Overload.** Calibrate once per pair with 64 queued deliveries, four workers and 60 ms delay. Offer the same finite key and relative-time sequence at 0.5×, 2× and 0.5× measured capacity, rounding each stage count down. Tenants alternate except for a 4:1 Alpha skew in the middle. Eight publishers allow up to 16 pending requests. Compare nonbinding limits with 12 outstanding per tenant and 18 globally. Token limits stay nonbinding. A separate simultaneous last-slot race tests each hard limit. A two-token bucket at one token/s checks exhaustion, rejection, an unchanged duplicate receipt and balance, then refill measured from database timestamps.
+5. **Isolation.** Hold FIFO, eight workers, the scheduling delays and noisy-first order fixed. First reduce only the tenant cap from eight to two for slow Alpha and healthy Beta. Then reduce only the endpoint cap from eight to two for Alpha's distinct `slow` and `fast` subscriptions. Read healthy latency alongside capacity left idle and total throughput. A held expired future still consumes a slot and excludes another attempt for its delivery even with spare cap space.
+6. **Circuits.** Compare disabled and enabled with identical Alpha then Beta preloads and 100 ms / 5 ms header delays. After preload and readiness, arm one continuous 2.5-second SQL interval of pre-accept Alpha 503s. The interval start is the shared release anchor. The dispatcher samples database time just before scheduling to reveal release lag. The configured threshold is four and cooldown one second. Check the actual settings against the trace, old-future drain and single-probe behavior. Separate deterministic races cover old, rejected, failed and uncertain results.
+
+## Reading the evidence
+
+Start with `SUMMARY.md`. Each paired row compares the named arms in a fixed direction, even when execution reverses. `pairs.json` includes both values, comparison minus baseline, and median and range of the per-pair differences. Comparisons check the ordered keys, relative due times, body digests, sent flags including misses, seeds, delays, quotas and settings outside the intended change. Mismatches and incomplete windows are marked and excluded. Fewer than the mode's minimum complete pairs fails the run after writing the report. A dash or null denotes an unobserved value.
+
+- `host.json` describes the candidate. Each arm has a short JSON summary and a `.raw.json.gz` observation file written before validation. It includes settings, quotas, faults, offers and receipts, SQL rows, start and stop anchors, samples and process traces. On failure inspect the partial raw file, `.failure.json` and command log. Targeted pytest logs use the group name and `.txt`. Ingestion and last-slot snapshots also use `.jsonl`.
+- Match event IDs to receipts, keys and body digests. Join sender claims, future additions/removals, worker starts/results and accepted or stale settlements by delivery and claim number. A committed claim can consume budget without sending. Join verified decisions, arrival counts, unique inbox rows and effects by endpoint and delivery, aggregating effects by endpoint. The receiver has no claim number.
+- Nearest-rank p95 selects sorted observation number `ceil(0.95 × n)` within one cohort and arm. `wait_p95` runs from acceptance to first claim. Preloads also show first claim and successful completion relative to release. `latency_p95` runs from acceptance to terminal success. Unclaimed, dead and censored counts remain visible. Throughput divides successes by the last terminal time across both tenants minus the shared release or live start, including drain. Incomplete windows have no throughput.
+- Slot observations run from the monotonic release anchor to last scheduler removal or expiry. Integrate every pending future's duration by tenant and endpoint. Idle slot-seconds equal workers times that interval less total pending slot-seconds. Truncate a killed worker at observed process exit. SQL lease counts can differ from physical occupancy.
+- For live offers compare `due_s` with the actual publisher start relative to the same monotonic origin. Partition the plan into misses and sent offers, then 202, reason-coded 429 or 503, and other failures. Check the accepted cohort separately because admission changes it. Samples roughly every 50 ms count ready plus leased per tenant and globally and align with pending transitions. Peaks are lower bounds. Recovery runs from the end of overload to the first sample at or below that arm's pre-overload maximum that stays there through the last actual offer. Report unobserved recovery separately from drain after the last offer to scheduler completion.
+- Failed amplification divides verified Alpha outage 503 decisions by **all** measured Alpha deliveries, including suppressed ones. Decisions precede header delay. Also read distinct IDs hit. Detection in both arms runs from the receiver cutoff to the first successful post-cutoff Alpha attempt with an accepted settlement and committed SQL history. The shared PostgreSQL `finished_at` is a **pre-commit timing proxy**. Failed finalizations do not qualify. Compare detection times to see the cooldown cost. Enabled `probe_closure_s` measures the successful probe's HALF_OPEN-to-CLOSED interval. Cooldown checks and probe duration use only monotonic trace times.
+
+[Archived benchmark](results/benchmark/SUMMARY.md), [archived quick run](results/quick/SUMMARY.md) and [startup verification](results/startup-verification.json) describe earlier code, cohorts and fault schedules. Those campaigns used replenished errors and different recovery timing. Keep comparisons within one campaign.

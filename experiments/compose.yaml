@@ -19,6 +19,7 @@ services:
     mem_limit: 1g
   lab:
     build: ..
+    image: webhook-lab:${COMPOSE_PROJECT_NAME}
     environment:
       TEST_DATABASE_URL: postgresql://tester:${LAB_PASSWORD:?run experiments/run.py}@db:5432/webhook_test
       PYTHONPATH: /service

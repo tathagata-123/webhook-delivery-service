@@ -1,3 +1,4 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
@@ -35,17 +36,42 @@ def race(service, *actions, held_sql=None, **overrides):
         return [future.result() for future in futures]
 
 
+def snapshot(service, **observations):
+    # Captured by pytest normally. The ingestion experiment retains these JSON lines.
+    events = service.conn.execute('''SELECT id, idempotency_key, accepted_at, octet_length(raw_payload) AS bytes,
+        encode(sha256(raw_payload), 'hex') AS digest FROM events''').fetchall()
+    deliveries = service.conn.execute('SELECT * FROM deliveries ORDER BY endpoint_id').fetchall()
+    print('\n' + json.dumps(dict(observations, events=events, deliveries=deliveries, quota=bucket(service)), default=str))
+
+
 @pytest.mark.parametrize('different', [False, True])
 def test_parallel_duplicate_bodies(service, different):
-    create(service)
-    create(service, 'backup')
-    service.conn.execute("UPDATE tenants SET last_refill = clock_timestamp() + interval '1 hour'")
-    responses = race(service, send, lambda s: send(s, raw=RAW.rstrip() if different else RAW))
+    before = bucket(service)
+    other = create(service, 'other', event_types=['other']).json()['endpoint_id']
+    rejected = send(service)
+    snapshot(service, before=before, nonmatch=other, rejected=rejected.json(), status=rejected.status_code)
+    assert rejected.status_code == 422 and bucket(service) == before and counts(service)['events'] == 0
+    exact = create(service, event_types=['order_created']).json()['endpoint_id']
+    wildcard = create(service, 'audit').json()['endpoint_id']
+    second = RAW.rstrip() if different else RAW
+    responses = race(service, send, lambda s: send(s, raw=second))
+    charged = bucket(service)
+    snapshot(service, different=different, exact=exact, wildcard=wildcard,
+             responses=[(r.status_code, r.json()) for r in responses])
     assert sorted(r.status_code for r in responses) == [202, 409 if different else 202]
-    if not different:
-        assert responses[0].json() == responses[1].json()
+    winner = int(responses[0].status_code != 202)
+    first = responses[winner].json()
+    assert responses[1-winner].json() == ({'detail': 'idempotency_conflict'} if different else first)
+    assert first['deliveries'] == service.conn.execute('''
+        SELECT id::text AS delivery_id, endpoint_id::text FROM deliveries WHERE event_id=%s ORDER BY endpoint_id
+    ''', (first['event_id'],)).fetchall()
+    later = create(service, 'later').json()['endpoint_id']
+    duplicate = send(service, raw=(RAW, second)[winner])
+    snapshot(service, original=first, later=later, duplicate=duplicate.json(), status=duplicate.status_code)
+    assert duplicate.status_code == 202 and duplicate.json() == first
+    assert [d['endpoint_id'] for d in first['deliveries']] == sorted([exact, wildcard])
     assert counts(service) == {'events': 1, 'deliveries': 2, 'attempts': 0}
-    assert bucket(service)['token_balance'] == 9
+    assert bucket(service) == charged and charged['token_balance'] == before['token_balance'] - 1
 
 
 def test_concurrent_creation_and_publication(service):
@@ -77,6 +103,7 @@ def test_final_slot_contention(service, global_limit):
     tenant = 'beta' if global_limit else 'alpha'
     responses = race(service, send, lambda s: send(s, key='two', tenant=tenant),
                      global_cap=1 if global_limit else 2)
+    snapshot(service, global_limit=global_limit, responses=[(r.status_code, r.json()) for r in responses])
     assert sorted(r.status_code for r in responses) == [202, 503 if global_limit else 429]
     rejected = next(r for r in responses if r.status_code != 202)
     assert rejected.json()['detail'] == ('global_backlog' if global_limit else 'tenant_backlog')
@@ -135,8 +162,11 @@ def test_fanout_and_debit_rollback(service, conn, table, condition):
         CREATE TRIGGER fail_write {operation} ON {table} FOR EACH ROW EXECUTE FUNCTION fail_write();
     """)
     try:
-        with pytest.raises(psycopg.errors.RaiseException):
-            send(service)
+        with pytest.raises(psycopg.errors.RaiseException, match='injected failure'):
+            try:
+                send(service)
+            finally:
+                snapshot(service, injected=table, before=before)
         assert counts(service) == {'events': 0, 'deliveries': 0, 'attempts': 0}
         assert bucket(service) == before
     finally:
