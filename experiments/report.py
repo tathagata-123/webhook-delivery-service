@@ -93,7 +93,9 @@ def save_trial(lab, extra):
     metadata={k:lab.env[k] for k in ('WORKERS','TENANT_CONCURRENCY','ENDPOINT_CONCURRENCY','GLOBAL_CAP',
         'DELIVERY_LIFETIME','MAX_CLAIMS','LEASE_SECONDS','RETRY_BASE','RETRY_CAP','POLL_INTERVAL','SCHEDULING_POLICY',
         'CIRCUIT_BREAKER_ENABLED','CIRCUIT_BREAKER_FAILURE_THRESHOLD','CIRCUIT_BREAKER_COOLDOWN_SECONDS')}
-    metadata.update(seed=lab.seed,python=platform.python_version(),payload_bytes=2 if lab.name=='rate-limit' else 256,fanout=1,
+    shape, = lab.conn.execute('''SELECT DISTINCT octet_length(e.raw_payload) AS payload_bytes, count(*) AS fanout
+        FROM events e JOIN deliveries d ON d.event_id=e.id GROUP BY e.id''').fetchall()
+    metadata.update(seed=lab.seed,python=platform.python_version(),**shape,
         tenant_quotas=lab.conn.execute('SELECT name,token_rate,token_burst,backlog_cap,endpoint_cap FROM tenants ORDER BY name').fetchall(),
         postgres=lab.conn.execute('SELECT version() AS v').fetchone()['v'],
         durability={k:lab.conn.execute('SHOW '+k).fetchone()[k] for k in ('fsync','synchronous_commit','full_page_writes','data_checksums')})
@@ -170,7 +172,7 @@ def report(root):
         'First-claim wait starts at acceptance; release-wait starts at the common dispatcher release. '
         'Throughput is successes / (last cohort terminal time − release). Warmups are excluded. '
         'Dead and unresolved counts are always reported. Samples of due-queue age/backlog are observational; transaction tests prove hard limits.','',
-        'Trials use seed 20261202 + trial index by default; paired arms alternate order. '
+        'Each trial records its seed in the configuration. Paired arms alternate order. '
         'Quick samples have weak p99 estimates; benchmark defaults collect 1,000 healthy completions per arm. '
         'These are local container measurements, not capacity guarantees.','',
         '| Trial | Tenant | Accepted / success / dead / unresolved | p50 / p95 / p99 latency | p95 release wait | Success/s | Claims / receiver requests | Peak workers |',

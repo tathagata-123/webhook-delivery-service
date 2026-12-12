@@ -6,16 +6,16 @@ The service uses one active scheduler, direct SQL and short transactions. Postgr
 
 | Module | Important functions/classes | Responsibility |
 |---|---|---|
-| `app/settings.py` | `Settings`, `load_settings` | Bounded trusted configuration; alias-to-URL bindings and tenant credential hashes |
+| `app/settings.py` | `Settings`, `load_settings` | Bounded tenant configuration, credential hashes and a separate signing key loader |
 | `app/api.py` | `AdmissionLimit`, `authenticate`, `read_object`, `create_app` | HTTP admission, identity, bounded raw JSON and route validation |
 | `app/db.py` | `make_pool` | Bounded psycopg connections with statement/lock/pool timeouts |
-| `app/intake.py` | `register_endpoint`, `publish`, `admission` | Atomic provisioning, routing, admission and receipt acceptance |
+| `app/intake.py` | `create_endpoint`, `publish`, `admission` | Atomic provisioning, routing, admission and receipt acceptance |
 | `app/queue_store.py` | `claim_one`, `finish_locked`, `settle`, `sweep`, status/receipt readers | Durable queue transitions, ownership checks and tenant-scoped status |
 | `app/dispatcher.py` | `open_scheduler`, `Dispatcher.claim_next`, `step`, `run` | Single scheduler session, FIFO/fair selection and physical worker accounting |
 | `app/worker.py` | `make_client`, `send_once` | One outbound request, no SQL or transport retries |
 | `app/policy.py` | `http_outcome`, `retry_after_at`, `decision` | Retry classification, deadlines, budgets, jitter and Retry-After |
 | `app/circuit_breaker.py` | `health`, `CircuitBreaker` | Endpoint health evidence, cooldown and single-probe state machine |
-| `app/signing.py` | `signed_headers` | Versioned HMAC over exact identity/timestamp/payload bytes |
+| `app/signing.py` | `signed_headers` | Versioned HMAC over the canonical path, identities, timestamp and exact payload bytes |
 | `app/metrics.py` | `emit`, `summary` | Bounded JSON events and a read-only DB summary |
 | `receiver/app.py` | `verify`, `receive`, `create_app` | Independent verification, transactional deduplication and local faults |
 | `scripts/` | fixtures, bootstrap, receiver initialization, subscription demonstration | Reproducible provisioning and selective fan-out |
@@ -26,17 +26,17 @@ The service uses one active scheduler, direct SQL and short transactions. Postgr
 1. `AdmissionLimit` immediately rejects excess concurrent API requests. Authentication maps a hashed bearer token to a provisioned tenant; request fields never select the tenant. Foreign and unknown UUIDs produce the same 404.
 2. `read_object` validates JSON content type and reads at most 65,536 bytes within a finite body timeout, including chunked or understated-length bodies. It preserves the raw bytes; JSON formatting is significant for idempotency/signatures.
 3. `publish` obtains `admission_guard FOR UPDATE`. At READ COMMITTED, the next statement sees the previous holder's commit. A tenant/idempotency-key hit compares exact bytes and returns its original receipt before quotas, type validation or routing. Different bytes return 409.
-4. For a new event, validate its optional type and select exact or wildcard subscriptions using `EXISTS`. A destination is included once even if multiple subscription rows match. No endpoints/no matches reject without consuming a token.
+4. For a new event, validate its required type and select exact or wildcard subscriptions using `EXISTS`. A destination is included once even if multiple subscription rows match. An empty match returns 422 without consuming a token.
 5. `admission` counts all ready and leased deliveries, including delayed retries. Check matched fan-out against tenant and global limits. Compute token refill using database time after the guard; a backward clock cannot mint tokens. A publication costs one token regardless of fan-out.
-6. Insert event, every matched destination and token debit in one transaction. Return a receipt only after commit. Later registration cannot change that destination set. Any failure rolls back all rows and the debit.
+6. Insert event, every matched destination and token debit in one transaction. Return a receipt only after commit. Later creation cannot change that destination set. Errors before commit roll back the transaction. A lost commit reply leaves the result uncertain, so retry with the same client key and bytes.
 
-Registration takes the same guard, checks endpoint count and binding identity, and inserts its immutable subscription set atomically. Ordinary types are case-sensitive ASCII `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`; 1–16 distinct subscriptions are allowed and `*` must stand alone. Missing event type matches only `*`.
+Endpoint creation and publication each fetch the singleton in a separate locking statement and fail with 503 if it is missing. The API matches the original URL against the literal `http://receiver:9000/hooks/<authenticated-uuid>/` prefix and one `[a-z][a-z0-9_]{0,31}` slug. It rebuilds the destination from those parts. Under the guard a repeated URL returns 409 before the tenant cap check. A fresh endpoint ID and all subscriptions commit together. Supply 1–16 distinct types with 1–64 characters matching `[a-z]+(?:_[a-z]+)*`. Only subscriptions allow a lone `*`.
 
 ## Database boundaries and invariants
 
 | Operation | Locks/writes | Commit boundary |
 |---|---|---|
-| Register/publish | Admission guard; endpoint/subscription or event/delivery/token writes | Before HTTP receipt |
+| Create/publish | Admission guard; endpoint/subscription or event/delivery/token writes | Before HTTP receipt |
 | Claim | One ready delivery row via `FOR UPDATE SKIP LOCKED`; delivery and attempt | Before submitting any HTTP work |
 | Settle/recover | One delivery row; fenced delivery and corresponding attempt closure | Before health state is updated |
 | Receiver arrival | Arrival counter and bounded fault-row consumption | Before business processing |
@@ -44,7 +44,7 @@ Registration takes the same guard, checks endpoint count and binding identity, a
 
 Publication holds the admission guard while adding new deliveries. Only the scheduler locks existing delivery rows during normal operation. Terminal transitions release backlog. There is no outbound HTTP or intentional sleep inside a sender transaction. Receiver fault waits also release database connections first.
 
-Each tenant has unique idempotency keys and each event has unique destinations. Attempt generations and claim numbers are each unique within a delivery. Composite tenant foreign keys protect event and endpoint relationships. Delivery checks align state with lease/terminal timestamps. Triggers prohibit changes/deletion of accepted events, bindings and existing subscription rows. Runtime APIs expose no subscription mutation. SQL values are parameterized; dynamic identifiers in provisioning use `psycopg.sql`.
+Each tenant has unique idempotency keys and each event has unique destinations. Attempt generations and claim numbers are each unique within a delivery. Composite tenant foreign keys protect event and endpoint relationships. Delivery checks align state with lease/terminal timestamps. The sender runtime role has only SELECT and INSERT on events, endpoints and subscriptions. It can lock the guard and debit tenants. The API and dispatcher share that role. Dispatcher ownership of updates to existing deliveries is a code rule. The receiver runtime role uses a separate database. SQL values are parameterized; dynamic identifiers in provisioning use `psycopg.sql`.
 
 Partial `ready_global` and `ready_tenant` indexes support ordering; `expired_leases` and `ready_deadlines` support sweeping; `outstanding_tenant` supports admission counts and `event_deliveries` supports receipts.
 
@@ -98,11 +98,11 @@ State resets on restart. Deadlines still expire during OPEN. The circuit also bl
 
 ## Receiver deduplication and faults
 
-HMAC covers `v1.timestamp.endpoint_id.delivery_id.` followed by exact raw payload bytes. Verification checks one copy of each identity header, canonical UUID/timestamp, the route's endpoint identity, signature and a ±300-second timestamp window before recording a verified arrival. Fresh attempts re-sign the retained payload with a fresh timestamp. A standalone HTTPX request avoids cross-tenant cookie forwarding; response bodies are closed without buffering.
+The dispatcher and receiver share one map of tenant signing keys, separate from bearer credentials. HMAC-SHA256 covers ASCII `v1.{unix_seconds}.{canonical_path}.{endpoint_uuid}.{delivery_uuid}.` followed by unchanged body bytes. The receiver selects the key by tenant, requires the exact raw `/hooks/<tenant-uuid>/<slug>` path without a query, and checks one of each versioned header, lowercase canonical UUIDs and a ±300-second timestamp window. It compares the hex digest in constant time before recording any arrival. Fresh attempts re-sign the payload. Standalone HTTPX requests avoid cookie forwarding, disable environment proxies and redirects, and close responses without buffering.
 
 The receiver first commits verified arrival evidence independently, then inserts `(endpoint_id,delivery_id)` into its inbox and increments business effects only if that insert is new, in the same transaction. Concurrent duplicates contend on the unique key. Rollback removes both the inbox insert and mutation. A lost response after commit can trigger another HTTP request; the duplicate returns success without repeating the local effect.
 
-Fault controls require `LOCAL_DEMO=1`, `RECEIVER_FAULTS=1` and a separate control token. `statuses` holds at most 32 pre-business errors; `slow_headers` delays both error and success headers; `commit_delay` is a one-shot delay after committing; `rollback_once` rolls back a new effect; `gate_once` waits after commit for external release, at most 30 seconds. Faults are consumed under a short row lock and waits hold no connection.
+Only the tests and lab configure faults through SQL in their disposable receiver databases. Fault processing requires `LOCAL_DEMO=1` and `RECEIVER_FAULTS=1`. There is no HTTP control route. `statuses` holds at most 32 pre-business errors; `slow_headers` delays both error and success headers; `commit_delay` is a one-shot delay after committing; `rollback_once` rolls back a new effect; `gate_once` waits after commit for external release, at most 30 seconds. Faults are consumed under a short row lock and waits hold no connection.
 
 Retained inbox keys protect local effects, not arbitrary external side effects. Attempt and inbox rows remain stored. A retention policy would need to cover the retry horizon and late requests because sender lease expiry does not cancel remote work.
 
@@ -110,4 +110,4 @@ Retained inbox keys protect local effects, not arbitrary external side effects. 
 
 [Audit evidence](experiments/AUDIT.md) maps invariants to tests. [Experiment methodology](experiments/README.md) defines cohorts, metrics and reproduction. The runner wraps the dispatcher to seed jitter, release preloaded work and observe outbound calls; scheduling and SQL paths are unchanged.
 
-The accepted trade-offs are single-dispatcher operation, serialized admission, PostgreSQL queue scans, no ordering promise, finite retries/deadlines, trusted aliases, immutable subscriptions and process-local circuits. HTTP phase timeouts cannot enforce a total duration against a trickling server. The public demo is not a production security or deployment recipe.
+The accepted trade-offs are single-dispatcher operation, serialized admission, PostgreSQL queue scans, no ordering promise, finite retries/deadlines, local receiver URLs, immutable subscriptions and process-local circuits. HTTP phase timeouts cannot enforce a total duration against a trickling server. Run the demo only in a trusted local environment.

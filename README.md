@@ -18,7 +18,7 @@ flowchart LR
     W -->|HMAC-signed HTTP| R[Destination receivers]
     subgraph Independent local simulator
         R --> I[(Receiver PostgreSQL database\ninbox + business effects)]
-        F[Authenticated fault controls] --> R
+        F[Isolated lab SQL] --> I
     end
 ```
 
@@ -31,7 +31,7 @@ The receiver is a cooperating example application, not part of the sender's deli
 - Durable queue, atomic leases, generation fencing, crash recovery, bounded retries, full-jitter exponential backoff and `Retry-After` support.
 - FIFO or tenant round-robin scheduling; bounded global, tenant and endpoint concurrency; token bucket rate limits and atomic backlog admission.
 - Optional endpoint circuit breakers with one recovery probe.
-- HMAC signatures over identity, timestamp and raw bytes; receiver-side transactional inbox deduplication and one local business mutation per retained delivery identity.
+- Tenant HMAC signatures over path, identity, timestamp and raw bytes, with receiver-side transactional inbox deduplication and one local business mutation per retained delivery identity.
 - Tenant-scoped event and delivery status, JSON operational events and a read-only metrics summary.
 
 ## Delivery lifecycle
@@ -52,8 +52,8 @@ stateDiagram-v2
 | Sender table | Purpose |
 |---|---|
 | `tenants`, `admission_guard` | Persisted quotas/token balances and one transaction serialization point |
-| `endpoints`, `subscriptions` | Trusted immutable destination bindings and tenant-scoped exact/wildcard event types |
-| `events` | Original payload, hash, acceptance timestamp and unique tenant/idempotency key |
+| `endpoints`, `subscriptions` | Tenant-created local receiver URLs and exact or wildcard subscriptions |
+| `events` | Original payload bytes, acceptance timestamp and unique tenant/idempotency key |
 | `deliveries` | Queue state, deadline, lease, claim count and generation for each matched destination |
 | `attempts` | One row per committed claim, including its lease and eventual outcome |
 
@@ -68,8 +68,7 @@ Run these commands from the repository root with Docker Compose v2 or later and 
 ```sh
 export COMPOSE_PROJECT_NAME="webhook-$(python3 -c 'import uuid; print(uuid.uuid4().hex[:12])')"
 python3 -m scripts.local_fixture
-python3 -m scripts.phase3_fixture
-webhook_compose() { docker compose --env-file .local/compose.env --env-file .local/phase3.env "$@"; }
+webhook_compose() { docker compose --env-file .local/compose.env "$@"; }
 webhook_compose build api
 webhook_compose up -d --wait db
 webhook_compose run --rm bootstrap       # Refuses a populated sender database
@@ -78,7 +77,7 @@ webhook_compose up -d --wait api receiver dispatcher
 webhook_compose ps
 ```
 
-Open the [API documentation](http://localhost:8000/docs). Keep the same shell and project name for the following commands. Stop while retaining data with `webhook_compose --profile tools down`. The API and dispatcher use a restricted sender role. The receiver has its own database and runtime role. Keep the ignored `.local/` credentials local to this setup.
+See the [route list](http://localhost:8000/docs) and use the request examples below. Keep the same shell and project name for the following commands. Stop while retaining data with `webhook_compose --profile tools down`. The API and dispatcher use a restricted sender role. The receiver has its own database and runtime role. Only the dispatcher and receiver mount the tenant signing keys. Keep the ignored `.local/` credentials private.
 
 Use the API container to read the current queue summary.
 
@@ -121,34 +120,39 @@ cat experiments/results/my-verification/tests.txt
 cat experiments/results/my-verification/subscriptions.txt
 ```
 
-The subscription demonstration publishes each event twice and verifies stable receipts and SQL destination rows:
+The subscription demonstration publishes each event twice and checks receipts against the stored delivery rows.
 
 | Event | Destinations |
 |---|---|
-| `order.created` | primary, backup, audit |
-| `payment.completed` | primary, audit |
-| `order.cancelled` | backup, audit |
-| `customer.updated` | audit |
+| `order_created` | primary, backup, audit |
+| `payment_completed` | primary, audit |
+| `order_cancelled` | backup, audit |
+| `customer_updated` | audit |
 
-Primary subscribes to `order.created` and `payment.completed`, backup to `order.created` and `order.cancelled`, and audit to `*`. Use `--experiment circuits` to compare real HTTP traffic during an outage with the breaker enabled and disabled.
+Primary subscribes to `order_created` and `payment_completed`, backup to `order_created` and `order_cancelled`, and audit to `*`. Use `--experiment circuits` to compare real HTTP traffic during an outage with the breaker enabled and disabled.
 
 ## API usage
 
-For manual exploration on a fresh local installation:
+Use these requests on a fresh local installation. The API derives the tenant from the bearer token.
 
 ```sh
-TOKEN=$(python3 -c 'import json; print(json.load(open(".local/secrets.json"))["alpha_token"])')
+TOKEN=$(python3 -c 'import json; print(json.load(open(".local/tokens.json"))["alpha"])')
+TENANT=$(python3 -c 'import json; print(json.load(open(".local/config.json"))["tenants"][0]["id"])')
 curl -sS http://localhost:8000/v1/endpoints -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"alias":"primary","event_types":["order.created","payment.completed"]}'
+  -d '{"url":"http://receiver:9000/hooks/'"$TENANT"'/orders","event_types":["order_created"]}'
 curl -sS http://localhost:8000/v1/events -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -H 'Idempotency-Key: example-order-1' \
-  -d '{"type":"order.created","order_id":101}'
+  -d '{"type":"order_created","order_id":101}'
 # Copy event_id from the receipt:
 curl -sS "http://localhost:8000/v1/events/<event_id>" -H "Authorization: Bearer $TOKEN"
 ```
 
-Registration is immutable: use the isolated demo if an alias was previously registered with different subscriptions. Omitted `event_types` means `*`; publishing without `type` reaches wildcard destinations only. A publication matching no endpoint returns atomic 422 `no_matching_endpoints`. An accepted key with changed bytes returns 409. Backlog and token rejections use 429/503 with cause-specific `detail.reason`; they create no partial event or delivery set.
+Endpoint creation requires exactly `url` and `event_types`. Only `http://receiver:9000/hooks/<canonical-tenant-uuid>/<slug>` is accepted. The slug must match `[a-z][a-z0-9_]{0,31}`. A new URL returns 201 with its server-generated `endpoint_id`. A repeat returns 409 and leaves the subscriptions unchanged. Supply 1–16 distinct names of 1–64 characters matching `[a-z]+(?:_[a-z]+)*`, or just `["*"]`.
+
+Each new event requires a matching `type` name. A wildcard is allowed only in a subscription. No matching endpoint gives 422. Tenant limits give 429, while global backlog and server saturation give 503. The short reason appears in `detail`. Rejections during admission leave the event, destinations and token balance unchanged.
+
+A 202 receipt contains the acceptance time, event ID and delivery IDs ordered by endpoint ID. **If the response is lost or commit is uncertain, retry with the same tenant, key and exact bytes.** A committed event returns its original receipt even after destinations change. Changed bytes for an accepted key give 409.
 
 `GET /v1/events/{event_id}` returns current destination states. `GET /v1/deliveries/{delivery_id}` returns the delivery, event and endpoint IDs, state, claim count, timestamps and last decision. Each request reads one database snapshot. Both routes return 404 for unknown IDs and IDs belonging to another tenant.
 
@@ -188,7 +192,7 @@ See [individual trials, median/range and stage rates](experiments/results/benchm
 - Retries and delivery deadlines are finite. Claims can be consumed before a request is sent. Recovery can produce duplicate HTTP requests.
 - Receiver deduplication prevents duplicate **local committed effects** for retained identities; it is not universal end-to-end exactly-once delivery.
 - Circuit state disappears on dispatcher restart. Cooldowns delay recovery detection; a circuit cannot guarantee endpoint availability or prevent every cascading failure.
-- Trusted preconfigured aliases only; no arbitrary URL registration. Subscriptions and endpoint bindings are immutable.
+- Destinations are confined to the cooperating Compose receiver. The API exposes no endpoint or subscription mutations after creation.
 - HTTP phase timeouts are not total wall-clock deadlines against a trickling peer. Expired local calls retain worker capacity until their futures finish.
 - Attempt and receiver deduplication records are retained indefinitely. Cleanup would need to account for late in-flight requests.
 - Measurements are from a local Docker environment, not a production deployment or throughput guarantee.

@@ -8,7 +8,7 @@ x-app: &app
       max-size: 10m
       max-file: '3'
   environment: &environment
-    DATABASE_URL: postgresql://sender_runtime:${SENDER_RUNTIME_PASSWORD:?Run scripts.phase3_fixture}@db:5432/sender
+    DATABASE_URL: postgresql://sender_runtime:${SENDER_RUNTIME_PASSWORD:?Run scripts.local_fixture}@db:5432/sender
     CONFIG_PATH: /service/.local/config.json
     LOCAL_DEMO: '1'
     GLOBAL_CAP: ${GLOBAL_CAP:-2000}
@@ -23,8 +23,6 @@ x-app: &app
     CIRCUIT_BREAKER_ENABLED: ${CIRCUIT_BREAKER_ENABLED:-false}
     CIRCUIT_BREAKER_FAILURE_THRESHOLD: ${CIRCUIT_BREAKER_FAILURE_THRESHOLD:-5}
     CIRCUIT_BREAKER_COOLDOWN_SECONDS: ${CIRCUIT_BREAKER_COOLDOWN_SECONDS:-30}
-  volumes:
-    - ./.local:/service/.local:ro
 services:
   db:
     image: postgres:17.7-bookworm
@@ -43,6 +41,8 @@ services:
       retries: 30
   bootstrap:
     <<: *app
+    volumes:
+      - ./.local/config.json:/service/.local/config.json:ro
     profiles: [tools]
     command: [python, -m, scripts.bootstrap]
     environment:
@@ -70,7 +70,7 @@ services:
     command: [python, -m, app.dispatcher]
     environment:
       <<: *environment
-      SECRETS_PATH: /service/.local/signing.json
+      SIGNING_PATH: /service/.local/signing.json
       WORKERS: ${WORKERS:-8}
       TENANT_CONCURRENCY: ${TENANT_CONCURRENCY:-4}
       ENDPOINT_CONCURRENCY: ${ENDPOINT_CONCURRENCY:-2}
@@ -86,11 +86,11 @@ services:
     command: [uvicorn, 'receiver.app:create_app', --factory, --host, '0.0.0.0', --port, '9000', --workers, '1', --backlog, '64', --no-access-log]
     environment:
       RECEIVER_DATABASE_URL: postgresql://receiver_runtime:${RECEIVER_PASSWORD}@db:5432/receiver
-      RECEIVER_CONFIG: /service/.local/receiver.json
+      SIGNING_PATH: /service/.local/signing.json
       LOCAL_DEMO: '1'
       RECEIVER_FAULTS: ${RECEIVER_FAULTS:-0}
     volumes:
-      - ./.local/receiver.json:/service/.local/receiver.json:ro
+      - ./.local/signing.json:/service/.local/signing.json:ro
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:9000/healthz', timeout=2)"]
       interval: 2s
@@ -130,8 +130,13 @@ services:
   tests:
     <<: *app
     profiles: [tools]
+    volumes:
+      - ./.local/config.json:/service/.local/config.json:ro
+      - ./.local/tokens.json:/service/.local/tokens.json:ro
     environment:
-      <<: *environment
+      LOCAL_DEMO: '1'
+      CONFIG_PATH: /service/.local/config.json
+      DATABASE_URL: postgresql://tester:${POSTGRES_PASSWORD}@test-db:5432/webhook_test
       TEST_DATABASE_URL: postgresql://tester:${POSTGRES_PASSWORD}@test-db:5432/webhook_test
     command: [python, -m, pytest, -q]
     depends_on:

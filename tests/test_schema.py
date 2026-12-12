@@ -3,7 +3,7 @@ from uuid import uuid4
 import psycopg
 import pytest
 
-from tests.test_intake import register, send
+from tests.test_intake import create, send
 
 
 def test_durable_postgres_and_transaction_settings(service):
@@ -17,8 +17,8 @@ def test_durable_postgres_and_transaction_settings(service):
 
 
 def test_tenant_composite_foreign_keys(service):
-    register(service)
-    register(service, tenant='beta')
+    create(service)
+    create(service, tenant='beta')
     event = send(service).json()['event_id']
     beta = service.conn.execute('SELECT id FROM endpoints WHERE tenant_id = %s', (service.beta,)).fetchone()['id']
     for tenant, endpoint in [(service.alpha, beta), (service.beta, beta)]:
@@ -33,19 +33,10 @@ def test_tenant_composite_foreign_keys(service):
                                         "lease_until = now()", 'generation = -1',
                                         "last_outcome = repeat('a', 257)"])
 def test_delivery_checks(service, assignment):
-    register(service)
+    create(service)
     send(service)
     with pytest.raises(psycopg.errors.CheckViolation):
         service.conn.execute('UPDATE deliveries SET ' + assignment)
-
-
-def test_event_and_binding_immutability(service):
-    register(service)
-    send(service)
-    for statement in ('UPDATE endpoints SET alias = alias', 'DELETE FROM endpoints',
-                      'UPDATE events SET raw_payload = raw_payload', 'DELETE FROM events'):
-        with pytest.raises(psycopg.errors.RaiseException, match='immutable row'):
-            service.conn.execute(statement)
 
 
 def test_indexes_present(service):

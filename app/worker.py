@@ -15,15 +15,15 @@ def make_client(workers):
                         timeout=httpx.Timeout(connect=2, read=5, write=5, pool=1))
 
 
-def send_once(client, claim, secrets, clock=time.time):
-    secret = secrets.get(claim.secret_ref)
+def send_once(client, claim, signing_keys, clock=time.time):
+    secret = signing_keys.get(str(claim.tenant_id))
     if not isinstance(secret, str) or not secret:
         return Outcome('terminal', 'missing_secret')
-    headers = signed_headers(secret.encode('utf-8'), int(clock()), claim.endpoint_id,
-                             claim.id, claim.raw_payload)
     try:
         # A standalone Request avoids forwarding cookies saved from another tenant.
-        request = httpx.Request('POST', claim.receiver_url, headers=headers, content=claim.raw_payload)
+        request = httpx.Request('POST', claim.receiver_url, content=claim.raw_payload)
+        request.headers.update(signed_headers(secret.encode(), int(clock()), request.url.raw_path.decode('ascii'),
+                                              claim.endpoint_id, claim.id, claim.raw_payload))
         response = client.send(request, stream=True, follow_redirects=False)
         try:
             return http_outcome(response.status_code, response.headers.get('Retry-After'))

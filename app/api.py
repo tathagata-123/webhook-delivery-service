@@ -9,17 +9,13 @@ from uuid import UUID
 import anyio
 import psycopg
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.encoders import jsonable_encoder
-from fastapi.exception_handlers import request_validation_exception_handler
-from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg_pool import PoolTimeout, TooManyRequests
 from starlette.concurrency import run_in_threadpool
-from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.db import make_pool
-from app.intake import EVENT_TYPE_PATTERN, publish, register_endpoint, reject
+from app.intake import create_endpoint, publish, reject
 from app.metrics import emit
 from app.queue_store import delivery_status, event_status
 from app.settings import load_settings
@@ -37,7 +33,7 @@ class AdmissionLimit:
             return
         if not self.slots.acquire(blocking=False):
             emit('rejection', reason='server_saturated', status=503)
-            response = JSONResponse({'detail': {'reason': 'server_saturated'}}, 503,
+            response = JSONResponse({'detail': 'server_saturated'}, 503,
                                     headers={'Retry-After': '1'})
             await response(scope, receive, send)
             return
@@ -50,15 +46,13 @@ class AdmissionLimit:
 bearer = HTTPBearer(auto_error=False)
 
 
-def authenticate(request: Request, credentials: HTTPAuthorizationCredentials = Depends(bearer)):
+async def authenticate(request: Request, credentials: HTTPAuthorizationCredentials = Depends(bearer)):
     if credentials is not None and len(credentials.credentials) <= 256:
         digest = hashlib.sha256(credentials.credentials.encode()).hexdigest()
         for tenant in request.app.state.settings.tenants:
             if hmac.compare_digest(digest, tenant['credential_hash']):
-                request.state.tenant_id = UUID(tenant['id'])
-                return request.state.tenant_id
-    raise HTTPException(401, detail={'reason': 'invalid_credentials'},
-                        headers={'WWW-Authenticate': 'Bearer'})
+                return UUID(tenant['id'])
+    raise HTTPException(401, 'invalid_credentials', headers={'WWW-Authenticate': 'Bearer'})
 
 
 def invalid_constant(value):
@@ -69,16 +63,6 @@ async def read_object(request, settings):
     media_type = request.headers.get('content-type', '').split(';')[0].strip().lower()
     if media_type != 'application/json':
         reject(415, 'content_type')
-    length = request.headers.get('content-length')
-    if length is not None:
-        try:
-            declared = int(length)
-        except ValueError:
-            reject(400, 'invalid_content_length')
-        if declared < 0:
-            reject(400, 'invalid_content_length')
-        if declared > settings.max_payload:
-            reject(413, 'payload_too_large')
     raw = bytearray()
     try:
         with anyio.fail_after(settings.body_timeout):
@@ -115,27 +99,8 @@ def create_app(settings=None):
     app.state.settings = settings
     app.add_middleware(AdmissionLimit, limit=settings.concurrency)
 
-    @app.exception_handler(RequestValidationError)
-    async def validation_error(request, exc):
-        emit('rejection', reason='validation', status=422, tenant_id=getattr(request.state, 'tenant_id', None))
-        return await request_validation_exception_handler(request, exc)
-
-    @app.exception_handler(StarletteHTTPException)
-    async def http_error(request, exc):
-        reason = exc.detail.get('reason', 'http_error') if isinstance(exc.detail, dict) else 'http_error'
-        emit('rejection', reason=reason, status=exc.status_code, tenant_id=getattr(request.state, 'tenant_id', None))
-        return JSONResponse({'detail': exc.detail}, exc.status_code, headers=exc.headers)
-
     async def db_unavailable(request, exc):
-        reason = 'database_unavailable'
-        if isinstance(exc, (PoolTimeout, TooManyRequests)):
-            reason = 'pool_busy'
-        elif isinstance(exc, psycopg.errors.LockNotAvailable):
-            reason = 'guard_busy'
-        elif isinstance(exc, psycopg.errors.QueryCanceled):
-            reason = 'database_timeout'
-        emit('rejection', reason=reason, status=503, tenant_id=getattr(request.state, 'tenant_id', None))
-        return JSONResponse({'detail': {'reason': reason}}, 503, headers={'Retry-After': '1'})
+        return JSONResponse({'detail': 'database_unavailable'}, 503, headers={'Retry-After': '1'})
 
     for error in (PoolTimeout, TooManyRequests, psycopg.OperationalError):
         app.add_exception_handler(error, db_unavailable)
@@ -145,58 +110,28 @@ def create_app(settings=None):
         return {'status': 'ok'}
 
     @app.get('/readyz')
-    def ready(request: Request):
+    def ready():
         try:
-            with request.app.state.pool.connection() as conn:
-                with conn.transaction():
-                    row = conn.execute('''SELECT singleton FROM admission_guard
-                                          WHERE to_regclass('public.subscriptions') IS NOT NULL''').fetchone()
-                    if row is None:
-                        reject(503, 'schema_unavailable', 1)
+            with app.state.pool.connection() as conn, conn.transaction():
+                row = conn.execute('''SELECT singleton FROM admission_guard
+                                      WHERE to_regclass('public.subscriptions') IS NOT NULL''').fetchone()
         except psycopg.errors.UndefinedTable:
-            reject(503, 'schema_unavailable', 1)
+            row = None
+        if row is None:
+            reject(503, 'schema_unavailable')
         return {'status': 'ready'}
 
-    event_type_schema = {'type': 'string', 'minLength': 1, 'maxLength': 64,
-                         'pattern': '^' + EVENT_TYPE_PATTERN + '$'}
-
-    @app.post('/v1/endpoints', status_code=201,
-              responses={200: {'description': 'Same binding and subscription set, regardless of order'},
-                         409: {'description': 'immutable_binding_mismatch or immutable_subscriptions_mismatch'}},
-              openapi_extra={'requestBody': {'required': True, 'content': {'application/json': {
-                  'schema': {'type': 'object', 'required': ['alias'], 'additionalProperties': False,
-                             'properties': {'alias': {'type': 'string', 'example': 'primary'},
-                                            'event_types': {
-                                                'description': 'Immutable, case-sensitive subscriptions; omitted means ["*"].',
-                                                'default': ['*'], 'oneOf': [
-                                                    {'type': 'array', 'minItems': 1, 'maxItems': 16,
-                                                     'uniqueItems': True, 'items': event_type_schema},
-                                                    {'type': 'array', 'minItems': 1, 'maxItems': 1,
-                                                     'items': {'type': 'string', 'enum': ['*']}}]}}}}}}})
-    async def register(request: Request, tenant_id=Depends(authenticate)):
+    @app.post('/v1/endpoints', status_code=201)
+    async def create(request: Request, tenant_id=Depends(authenticate)):
         _, body = await read_object(request, settings)
-        if (set(body) - {'alias', 'event_types'} or not isinstance(body.get('alias'), str)
-                or not 1 <= len(body['alias']) <= 64):
-            reject(422, 'invalid_endpoint_request')
-        result, status = await run_in_threadpool(register_endpoint, request.app.state.pool,
-                                               settings, tenant_id, body['alias'], body.get('event_types', ['*']))
-        return JSONResponse(jsonable_encoder(result), status)
+        return await run_in_threadpool(create_endpoint, app.state.pool, tenant_id, body)
 
-    @app.post('/v1/events', status_code=202,
-              description='New events route by exact, case-sensitive type or wildcard. Without type, only '
-                          'wildcard endpoints match. Identical accepted bytes return the original receipt '
-                          'before type validation or routing. No destinations: 422 no_endpoints or '
-                          'no_matching_endpoints; neither consumes a token.',
-              openapi_extra={'requestBody': {'required': True, 'content': {'application/json': {
-                  'schema': {'type': 'object', 'properties': {'type': event_type_schema},
-                             'example': {'type': 'order.created', 'order_id': 101}}}}}})
-    async def ingest(request: Request, tenant_id=Depends(authenticate),
-                     key: str = Header('', alias='Idempotency-Key')):
-        if not 1 <= len(key) <= 128 or any(ord(c) < 33 or ord(c) > 126 for c in key):
+    @app.post('/v1/events', status_code=202)
+    async def ingest(request: Request, tenant_id=Depends(authenticate), idempotency_key: str = Header('')):
+        if not 1 <= len(idempotency_key) <= 128 or any(ord(c) < 33 or ord(c) > 126 for c in idempotency_key):
             reject(422, 'invalid_idempotency_key')
-        raw, _ = await read_object(request, settings)
-        result = await run_in_threadpool(publish, request.app.state.pool, settings, tenant_id, key, raw)
-        return JSONResponse(jsonable_encoder(result), 202)
+        raw, body = await read_object(request, settings)
+        return await run_in_threadpool(publish, app.state.pool, settings, tenant_id, idempotency_key, raw, body)
 
     @app.get('/v1/events/{event_id}')
     def get_event(event_id: UUID, request: Request, tenant_id=Depends(authenticate)):

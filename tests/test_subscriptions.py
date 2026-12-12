@@ -1,7 +1,5 @@
 import json
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from threading import Barrier
 from uuid import UUID
 
 import psycopg
@@ -9,160 +7,115 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api import create_app
-from app.intake import register_endpoint
 from scripts.subscription_demo import demonstrate
-from tests.test_intake import RAW, bucket, counts, headers, register, send
-
-
-def subscribe(service, alias='primary', event_types=('order.created',), tenant='alpha'):
-    return service.client.post('/v1/endpoints', headers=headers(service, tenant),
-                               json={'alias': alias, 'event_types': list(event_types)})
+from tests.test_intake import RAW, bucket, counts, create, headers, race, send
 
 
 def test_demo_routing_and_exact_bytes(service):
     service.client.headers.update(headers(service))
-    demonstrate(service.client, service.conn)
+    demonstrate(service.client, service.conn, service.alpha)
 
 
-def test_untyped_requests_case_sensitive_matching_and_tenant_isolation(service):
-    assert subscribe(service).status_code == 201
-    assert subscribe(service, tenant='beta', event_types=['Order.Created']).status_code == 201
-    assert send(service, raw=b'{"type":"Order.Created"}').json()['detail']['reason'] == 'no_matching_endpoints'
-    assert send(service).json()['detail']['reason'] == 'no_matching_endpoints'
-    assert register(service, 'audit').status_code == 201
-    assert subscribe(service, 'audit', ['*']).status_code == 200
-    for raw in (RAW, b'{"type":"Order.Created"}'):
-        result = send(service, key=raw.decode(), raw=raw) if raw != RAW else send(service)
-        assert result.status_code == 202
-        assert [d['alias'] for d in result.json()['deliveries']] == ['audit']
-    result = send(service, tenant='beta', raw=b'{"type":"Order.Created"}')
-    assert result.status_code == 202
-    assert [d['alias'] for d in result.json()['deliveries']] == ['primary']
-    assert service.conn.execute('''SELECT count(*) AS n FROM deliveries d JOIN endpoints e ON e.id = d.endpoint_id
-                                   WHERE d.tenant_id <> e.tenant_id''').fetchone()['n'] == 0
+def test_only_original_canonical_destination_and_exact_fields(service):
+    prefix = f'http://receiver:9000/hooks/{service.alpha}/'
+    url = prefix + 'orders'
+    invalid = [url.replace('http:', 'https:'), url.replace('receiver', 'localhost'),
+               url.replace('receiver', 'user@receiver'), url.replace('receiver', 'RECEIVER'),
+               url.replace('9000', '9001'), url.replace(':9000', ''), url.replace('9000', '09000'),
+               url.replace(service.alpha, service.beta), url.replace(service.alpha, service.alpha.upper()),
+               url.replace('/hooks', '/%68ooks'), url.replace('orders', '%6frders'), None, 42,
+               *(prefix + slug for slug in ('', '1', '_x', 'a-b', 'a.b', 'A', 'a\n', 'a' * 33,
+                                             'a/', 'a/b', '/a', 'a?', 'a?q=1', 'a#', 'a#b'))]
+    def post(body):
+        return service.client.post('/v1/endpoints', headers=headers(service), json=body)
+    for value in invalid:
+        assert post({'url': value, 'event_types': ['*']}).status_code == 422, value
+    assert post({'url': url}).status_code == 422
+    assert post({'url': url, 'event_types': ['*'], 'tenant_id': service.beta}).status_code == 422
+    result = create(service, 'a' + '0_' * 15 + 'z')
+    assert result.status_code == 201 and set(result.json()) == {'endpoint_id'}
+    row, = service.conn.execute('SELECT * FROM endpoints').fetchall()
+    assert row['id'] == UUID(result.json()['endpoint_id']) and row['receiver_url'] == prefix + 'a' + '0_' * 15 + 'z'
 
 
-def test_no_matches_preserve_bucket_and_leave_key_unused(service):
+def test_no_match_does_not_charge_or_reserve_key(service):
     before = bucket(service)
-    assert send(service).json()['detail']['reason'] == 'no_endpoints'
-    subscribe(service)
-    for raw in (RAW, b'{"type":"other"}'):
-        response = send(service, raw=raw)
-        assert response.status_code == 422 and response.json()['detail']['reason'] == 'no_matching_endpoints'
-    assert counts(service) == {'events': 0, 'deliveries': 0, 'attempts': 0}
-    assert bucket(service) == before
-    assert send(service, raw=b'{"type":"order.created"}').status_code == 202
+    create(service, event_types=['other'])
+    beta = create(service, tenant='beta', event_types=['order_created']).json()['endpoint_id']
+    response = send(service)
+    assert response.status_code == 422 and response.json()['detail'] == 'no_matching_endpoints'
+    assert counts(service)['events'] == 0 and bucket(service) == before
+    audit = create(service, 'audit').json()['endpoint_id']
+    for tenant, target in [('alpha', audit), ('beta', beta)]:
+        assert [d['endpoint_id'] for d in send(service, tenant=tenant).json()['deliveries']] == [target]
 
 
-@pytest.mark.parametrize('value', [None, '*', 1, {}, [], ['a', 'a'], ['*', 'a'], ['*', '*'],
-                                  [''], ['a' * 65], ['_a'], ['a b'], ['a\n'], ['é'], ['a*'],
-                                  [None], [True], [1], [[]], [{}], [str(i) for i in range(17)]])
-def test_invalid_subscriptions(service, value):
-    response = service.client.post('/v1/endpoints', headers=headers(service),
-                                   json={'alias': 'primary', 'event_types': value})
-    assert response.status_code == 422 and response.json()['detail']['reason'] == 'invalid_event_types'
-    for table in ('endpoints', 'subscriptions'):
-        assert service.conn.execute('SELECT count(*) AS n FROM ' + table).fetchone()['n'] == 0
-
-
-@pytest.mark.parametrize('value', [None, True, 1, [], {}, '', '*', 'a' * 65, '.a', 'a b', 'a\n', 'é'])
-def test_invalid_new_event_types(service, value):
-    register(service)
+def test_subscription_and_publish_bounds(service):
+    names = ['a' * i for i in range(1, 16)] + ['z' * 64]
+    for bad in (None, '*', [], ['a', 'a'], ['*', 'a'], ['*', '*'], names + ['other']):
+        assert create(service, event_types=bad).status_code == 422
+    assert create(service, 'audit').status_code == 201
     before = bucket(service)
-    response = send(service, raw=json.dumps({'type': value}).encode())
-    assert response.status_code == 422 and response.json()['detail']['reason'] == 'invalid_event_type'
-    assert counts(service) == {'events': 0, 'deliveries': 0, 'attempts': 0}
+    for bad in (None, 1, [], {}, '', 'a' * 65, 'A', 'é', 'x.y', 'x-y', 'a0', '_a', 'a_', 'a__b', 'a\n'):
+        assert create(service, event_types=[bad]).status_code == 422
+        assert send(service, raw=json.dumps({'type': bad}).encode()).status_code == 422
+    for raw in (b'{}', b'{"type":"*"}'):
+        assert send(service, raw=raw).status_code == 422
     assert bucket(service) == before
-
-
-def test_subscription_set_identity_bounds_and_unknown_fields(service):
-    values = ['a', 'A', '0._-', 'Z' * 64] + [f'event{i}' for i in range(12)]
-    first = subscribe(service, event_types=values)
-    assert first.status_code == 201
-    repeated = subscribe(service, event_types=reversed(values))
-    assert repeated.status_code == 200 and repeated.json() == first.json()
-    for values in (['different'], ['*']):
-        result = subscribe(service, event_types=values)
-        assert result.status_code == 409
-        assert result.json()['detail']['reason'] == 'immutable_subscriptions_mismatch'
-    assert register(service).status_code == 409
-    result = service.client.post('/v1/endpoints', headers=headers(service), json={
-        'alias': 'backup', 'event_types': ['a'], 'tenant_id': service.beta})
-    assert result.status_code == 422
-    for i, value in enumerate(('a', 'A', '0._-', 'Z' * 64)):
-        assert send(service, key=str(i), raw=json.dumps({'type': value}).encode()).status_code == 202
+    assert create(service, event_types=names).status_code == 201
+    for name in (names[0], names[-1]):
+        assert len(send(service, key=name, raw=json.dumps({'type': name}).encode()).json()['deliveries']) == 2
 
 
 @pytest.mark.parametrize('global_limit', [False, True])
 def test_matching_fanout_capacity_and_frozen_receipt(service, global_limit):
-    subscribe(service)
-    subscribe(service, 'backup', ['other'])
-    settings = replace(service.settings, global_cap=1) if global_limit else service.settings
+    create(service, event_types=['order_created'])
+    create(service, 'backup', event_types=['other'])
+    settings = replace(service.settings, global_cap=2) if global_limit else service.settings
     if not global_limit:
-        service.conn.execute('UPDATE tenants SET backlog_cap = 1')
-    raw = b'{ "type": "order.created" }\n'
+        service.conn.execute('UPDATE tenants SET backlog_cap = 2')
     with TestClient(create_app(settings)) as client:
-        first = client.post('/v1/events', headers=headers(service), content=raw)
+        first = client.post('/v1/events', headers=headers(service), content=RAW)
         assert first.status_code == 202 and len(first.json()['deliveries']) == 1
-        subscribe(service, 'audit')
+        create(service, 'audit')
         before = bucket(service)
-        duplicate = client.post('/v1/events', headers=headers(service), content=raw)
+        duplicate = client.post('/v1/events', headers=headers(service), content=RAW)
         assert duplicate.status_code == 202 and duplicate.json() == first.json()
         conflict = client.post('/v1/events', headers=headers(service), content=b'{"type":null}')
-        assert conflict.status_code == 409 and conflict.json()['detail']['reason'] == 'idempotency_conflict'
-        result = client.post('/v1/events', headers=headers(service, key='new'), content=raw)
+        assert conflict.status_code == 409 and conflict.json()['detail'] == 'idempotency_conflict'
+        result = client.post('/v1/events', headers=headers(service, key='new'), content=RAW)
         assert result.status_code == (503 if global_limit else 429)
         assert bucket(service) == before
     assert counts(service)['deliveries'] == 1
 
 
-def test_registration_subscriptions_rollback(service):
-    service.conn.execute('''
-        CREATE FUNCTION fail_subscription() RETURNS trigger LANGUAGE plpgsql AS $$
-        BEGIN
-            IF NEW.event_type = 'b' THEN RAISE EXCEPTION 'injected subscription failure'; END IF;
-            RETURN NEW;
-        END; $$;
-        CREATE TRIGGER fail_subscription BEFORE INSERT ON subscriptions
-            FOR EACH ROW EXECUTE FUNCTION fail_subscription();
-    ''')
+def test_endpoint_and_subscriptions_rollback(service):
+    service.conn.execute("ALTER TABLE subscriptions ADD CONSTRAINT fail_second CHECK (event_type <> 'b')")
     try:
-        with pytest.raises(psycopg.errors.RaiseException, match='injected subscription failure'):
-            register_endpoint(service.app.state.pool, service.settings, UUID(service.alpha), 'primary', ['a', 'b'])
+        with pytest.raises(psycopg.errors.CheckViolation):
+            create(service, event_types=['a', 'b'])
         for table in ('endpoints', 'subscriptions'):
             assert service.conn.execute('SELECT count(*) AS n FROM ' + table).fetchone()['n'] == 0
     finally:
-        service.conn.execute('DROP TRIGGER fail_subscription ON subscriptions; DROP FUNCTION fail_subscription()')
-    assert subscribe(service, event_types=['a', 'b']).status_code == 201
+        service.conn.execute('ALTER TABLE subscriptions DROP CONSTRAINT fail_second')
+    assert create(service, event_types=['a', 'b']).status_code == 201
 
 
 def test_subscription_constraints(service):
-    endpoint = subscribe(service).json()['endpoint_id']
+    endpoint = create(service, event_types=['order_created']).json()['endpoint_id']
     for tenant, value, error in ((service.beta, '*', psycopg.errors.ForeignKeyViolation),
-                                 (service.alpha, 'order.created', psycopg.errors.UniqueViolation),
+                                 (service.alpha, 'order_created', psycopg.errors.UniqueViolation),
                                  (service.alpha, 'a\n', psycopg.errors.CheckViolation),
-                                 (service.alpha, 'é', psycopg.errors.CheckViolation)):
+                                 (service.alpha, 'a.b', psycopg.errors.CheckViolation)):
         with pytest.raises(error):
             service.conn.execute('INSERT INTO subscriptions VALUES (%s, %s, %s)', (tenant, endpoint, value))
-    for statement in ('UPDATE subscriptions SET event_type = event_type', 'DELETE FROM subscriptions'):
-        with pytest.raises(psycopg.errors.RaiseException, match='immutable row'):
-            service.conn.execute(statement)
 
 
-def test_concurrent_registration_and_publication(service):
-    subscribe(service)
-    barrier = Barrier(2)
-    def activate():
-        barrier.wait()
-        return subscribe(service, 'backup')
-    def submit():
-        barrier.wait()
-        return send(service, raw=b'{"type":"order.created"}')
-    with ThreadPoolExecutor(max_workers=2) as threads:
-        registration, publication = threads.submit(activate), threads.submit(submit)
-        assert registration.result().status_code == 201
-        first = publication.result()
-    assert first.status_code == 202
-    assert [d['alias'] for d in first.json()['deliveries']] in (['primary'], ['backup', 'primary'])
-    assert send(service, raw=b'{"type":"order.created"}').json() == first.json()
-    assert len(send(service, key='next', raw=b'{"type":"order.created"}').json()['deliveries']) == 2
+def test_concurrent_creation_and_publication(service):
+    primary = create(service).json()['endpoint_id']
+    creation, first = race(service, lambda s: create(s, 'backup', event_types=['order_created']), send)
+    assert creation.status_code == 201 and first.status_code == 202
+    both = sorted([primary, creation.json()['endpoint_id']])
+    assert [d['endpoint_id'] for d in first.json()['deliveries']] in ([primary], both)
+    assert send(service).json() == first.json()
+    assert [d['endpoint_id'] for d in send(service, key='next').json()['deliveries']] == both

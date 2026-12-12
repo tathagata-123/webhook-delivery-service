@@ -9,11 +9,12 @@ from psycopg.rows import dict_row
 
 from app.policy import http_outcome
 from app.queue_store import claim_one, settle, sweep
-from tests.test_intake import headers, register, send
+from tests.test_intake import headers, create, send
 
 
-def accept(service, key='one', tenant='alpha', alias='primary'):
-    assert register(service, alias, tenant).status_code in (200, 201)
+def accept(service, key='one', tenant='alpha'):
+    if not service.conn.execute('SELECT 1 FROM endpoints WHERE tenant_id = %s', (getattr(service, tenant),)).fetchone():
+        assert create(service, tenant=tenant).status_code == 201
     response = send(service, key=key, tenant=tenant)
     assert response.status_code == 202
     return response.json()['deliveries'][0]['delivery_id']

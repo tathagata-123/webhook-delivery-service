@@ -49,8 +49,8 @@ class Lab:
     def __init__(self, args, name, seed, **overrides):
         import httpx
         import psycopg
-        from psycopg import sql
-        from psycopg.conninfo import make_conninfo
+        from psycopg.conninfo import conninfo_to_dict, make_conninfo
+        from scripts.isolated import disposable_database
         from psycopg.rows import dict_row
         from tempfile import TemporaryDirectory
         from contextlib import ExitStack
@@ -67,46 +67,41 @@ class Lab:
             'CIRCUIT_BREAKER_FAILURE_THRESHOLD': '3', 'CIRCUIT_BREAKER_COOLDOWN_SECONDS': '2',
             'EXPERIMENT_SEED': str(seed), 'EXPERIMENT_RELEASE': str(self.directory/'release')}
         self.env.update({k.upper(): str(v).lower() for k, v in overrides.items()})
-        self.secrets = json.loads(Path('.local/secrets.json').read_text())
-        values = dict(line.split('=', 1) for line in Path('.local/phase3.env').read_text().splitlines())
-        self.env.update({key: values[key] for key in (
-            'SENDER_RUNTIME_PASSWORD', 'RECEIVER_PASSWORD', 'RECEIVER_CONTROL_TOKEN')})
-        admin_url = os.environ['TEST_DATABASE_URL']
-        self.admin = self.stack.enter_context(psycopg.connect(admin_url, autocommit=True, connect_timeout=3))
-        self.databases = []
+        self.tokens = json.loads(Path('.local/tokens.json').read_text())
+        config = json.loads(Path(self.env['CONFIG_PATH']).read_text())
+        self.tenants = {t['name']: t['id'] for t in config['tenants']}
+        values = dict(line.split('=', 1) for line in Path('.local/compose.env').read_text().splitlines())
         try:
-            for kind in ('sender', 'receiver'):
-                dbname = 'phase4_' + kind + '_' + uuid4().hex
-                self.admin.execute(sql.SQL('CREATE DATABASE {}').format(sql.Identifier(dbname)))
-                self.databases.append(dbname)
-            sender, receiver = [make_conninfo(admin_url, dbname=n) for n in self.databases]
-            self.env.update(DATABASE_URL=sender, ADMIN_DATABASE_URL=sender,
-                            RECEIVER_DATABASE=self.databases[1])
-            self.run_tool('scripts.bootstrap')
-            self.run_tool('scripts.init_receiver')
+            sender = self.stack.enter_context(disposable_database())
+            receiver = self.stack.enter_context(disposable_database())
+            self.run_tool('scripts.bootstrap', DATABASE_URL=sender)
+            self.run_tool('scripts.init_receiver', ADMIN_DATABASE_URL=sender,
+                          RECEIVER_DATABASE=conninfo_to_dict(receiver)['dbname'],
+                          SENDER_RUNTIME_PASSWORD=values['SENDER_RUNTIME_PASSWORD'],
+                          RECEIVER_PASSWORD=values['RECEIVER_PASSWORD'])
             self.conn = self.stack.enter_context(psycopg.connect(sender, autocommit=True, row_factory=dict_row,
                 connect_timeout=3, options='-c statement_timeout=5000 -c lock_timeout=2000'))
             self.rc = self.stack.enter_context(psycopg.connect(receiver, autocommit=True, row_factory=dict_row,
                 connect_timeout=3, options='-c statement_timeout=5000 -c lock_timeout=2000'))
-            self.env.update(DATABASE_URL=make_conninfo(sender, user='sender_runtime', password=values['SENDER_RUNTIME_PASSWORD']),
-                RECEIVER_DATABASE_URL=make_conninfo(receiver, user='receiver_runtime', password=values['RECEIVER_PASSWORD']),
-                RECEIVER_CONFIG='/service/.local/receiver.json', RECEIVER_FAULTS='1')
+            self.env.pop('TEST_DATABASE_URL')
+            self.env['DATABASE_URL'] = make_conninfo(sender, user='sender_runtime', password=values['SENDER_RUNTIME_PASSWORD'])
+            self.receiver_url = make_conninfo(receiver, user='receiver_runtime', password=values['RECEIVER_PASSWORD'])
             self.client = self.stack.enter_context(httpx.Client(base_url='http://127.0.0.1:8000',
                 trust_env=False, timeout=5, limits=httpx.Limits(max_connections=8, max_keepalive_connections=8)))
-            self.control = self.stack.enter_context(httpx.Client(base_url='http://127.0.0.1:9000', trust_env=False, timeout=3))
+            self.receiver = self.stack.enter_context(httpx.Client(base_url='http://127.0.0.1:9000', trust_env=False, timeout=3))
             self.start('api', ['uvicorn', 'app.api:create_app', '--factory', '--host', '0.0.0.0', '--port', '8000',
                                '--no-access-log', '--log-level', 'error'])
             self.start('receiver', ['uvicorn', 'receiver.app:create_app', '--factory', '--host', '0.0.0.0', '--port', '9000',
                                     '--no-access-log', '--log-level', 'error'])
-            self.until(lambda: self.healthy(self.client, '/readyz') and self.healthy(self.control, '/healthz'), 15)
+            self.until(lambda: self.healthy(self.client, '/readyz') and self.healthy(self.receiver, '/healthz'), 15)
             self.last_sample = 0
             self.release = None
         except BaseException:
             self.close()
             raise
 
-    def run_tool(self, module):
-        command([sys.executable, '-m', module], env=self.env, stdout=subprocess.DEVNULL, timeout=30)
+    def run_tool(self, module, **options):
+        command([sys.executable, '-m', module], env={**self.env, **options}, stdout=subprocess.DEVNULL, timeout=30)
 
     def now(self):
         return self.conn.execute('SELECT clock_timestamp() AS t').fetchone()['t'].isoformat()
@@ -122,8 +117,14 @@ class Lab:
     def start(self, name, argv):
         path = self.directory / (name + '.log')
         self.logs[name] = path
+        env = self.env.copy()
+        if name in ('receiver', 'dispatcher'):
+            env['SIGNING_PATH'] = '/service/.local/signing.json'
+        if name == 'receiver':
+            env.pop('DATABASE_URL')
+            env.update(RECEIVER_DATABASE_URL=self.receiver_url, RECEIVER_FAULTS='1')
         with path.open('ab') as stream:
-            self.processes[name] = subprocess.Popen(argv, env=self.env, stdout=stream, stderr=stream)
+            self.processes[name] = subprocess.Popen(argv, env=env, stdout=stream, stderr=stream)
 
     def stop(self, name, kill=False):
         process = self.processes.pop(name, None)
@@ -183,30 +184,29 @@ class Lab:
             time.sleep(0.05)
         raise TimeoutError(self.name+' condition exceeded '+str(timeout)+' seconds')
 
-    def register(self, tenant='alpha', alias='primary', event_types=None):
-        body = {'alias': alias}
-        if event_types is not None:
-            body['event_types'] = event_types
-        response = self.client.post('/v1/endpoints', headers=self.headers(tenant), json=body)
-        assert response.status_code in (200, 201), response.text
+    def create_endpoint(self, tenant='alpha'):
+        url = f'http://receiver:9000/hooks/{self.tenants[tenant]}/orders'
+        response = self.client.post('/v1/endpoints', headers=self.headers(tenant),
+                                    json={'url': url, 'event_types': ['experiment']})
+        assert response.status_code == 201, response.text
         return response.json()['endpoint_id']
 
     def headers(self, tenant):
-        return {'Authorization': 'Bearer '+self.secrets[tenant+'_token'], 'Content-Type': 'application/json'}
+        return {'Authorization': 'Bearer '+self.tokens[tenant], 'Content-Type': 'application/json'}
 
     def publish(self, tenant, key, raw):
         import httpx
         try:
             response = self.client.post('/v1/events', headers={**self.headers(tenant), 'Idempotency-Key': key}, content=raw)
             data = response.json()
-            return {'status': response.status_code, 'reason': data.get('detail', {}).get('reason', 'accepted'),
+            return {'status': response.status_code, 'reason': data.get('detail', 'accepted'),
                     'receipt': data if response.status_code == 202 else None}
         except httpx.TransportError as exc:
             return {'status': 0, 'reason': type(exc).__name__, 'receipt': None}
 
-    def fault(self, endpoint, **body):
-        self.control.post('/_local/faults/'+endpoint, json=body,
-                          headers={'X-Control-Token': self.env['RECEIVER_CONTROL_TOKEN']}).raise_for_status()
+    def fault(self, endpoint, **options):
+        from scripts.isolated import configure_fault
+        configure_fault(self.rc, endpoint, **options)
 
     def sample_if_due(self):
         if time.monotonic()-self.last_sample < 0.1:
@@ -215,8 +215,8 @@ class Lab:
         rows = self.conn.execute('''SELECT t.name, count(*) FILTER (WHERE state IN ('ready','leased')) AS outstanding,
             count(*) FILTER (WHERE state='leased') AS leased, count(*) FILTER (WHERE state='succeeded') AS succeeded,
             COALESCE(max(EXTRACT(EPOCH FROM clock_timestamp()-available_at)) FILTER
-             (WHERE state='ready' AND available_at<=clock_timestamp() AND deadline>clock_timestamp() AND claim_count<100),0) AS oldest
-            FROM deliveries d JOIN tenants t ON t.id=d.tenant_id GROUP BY t.name''').fetchall()
+             (WHERE state='ready' AND available_at<=clock_timestamp() AND deadline>clock_timestamp() AND claim_count<%s),0) AS oldest
+            FROM deliveries d JOIN tenants t ON t.id=d.tenant_id GROUP BY t.name''', (int(self.env['MAX_CLAIMS']),)).fetchall()
         futures = [r for r in self.events('dispatcher') if r.get('event') == 'futures']
         self.samples.append({'at': self.now(), 'tenants': rows,
                              'workers': futures[-1]['outstanding'] if futures else 0})
@@ -232,7 +232,6 @@ class Lab:
         return save_trial(self, extra or {})
 
     def close(self):
-        from psycopg import sql
         errors = []
         for name in list(self.processes):
             try:
@@ -241,10 +240,6 @@ class Lab:
                 errors.append(str(exc))
         # Close clients and observers before dropping only the randomly named trial DBs.
         self.stack.close()
-        import psycopg
-        with psycopg.connect(os.environ['TEST_DATABASE_URL'], autocommit=True, connect_timeout=3) as admin:
-            for name in self.databases:
-                admin.execute(sql.SQL('DROP DATABASE {} WITH (FORCE)').format(sql.Identifier(name)))
         if errors:
             raise RuntimeError('; '.join(errors))
 
@@ -261,7 +256,7 @@ class Lab:
 def reliability(args, kind):
     from experiments.workload import burst
     with Lab(args, kind, args.seed, workers=1, lease_seconds=2 if kind=='crash' else 15) as lab:
-        endpoint = lab.register()
+        endpoint = lab.create_endpoint()
         lab.fault(endpoint, **({'gate_once': True} if kind=='crash' else {'commit_delay': 6}))
         burst(lab, 'alpha', 1)
         initial_release = lab.dispatch()
@@ -303,10 +298,10 @@ def scheduling(args):
             with Lab(args, f'scheduling-{trial}-{policy}', seed,
                      scheduling_policy='fifo' if policy=='baseline' else policy) as lab:
                 if policy!='baseline':
-                    alpha = lab.register('alpha')
+                    alpha = lab.create_endpoint('alpha')
                     lab.fault(alpha, slow_headers=0.06)
                     burst(lab, 'alpha', args.noisy)
-                beta = lab.register('beta')
+                beta = lab.create_endpoint('beta')
                 lab.fault(beta, slow_headers=0.005)
                 burst(lab, 'beta', args.healthy)
                 lab.dispatch()
@@ -315,10 +310,10 @@ def scheduling(args):
 
 
 def overload(args):
-    from experiments.workload import burst, offers
+    from experiments.workload import burst, offers, payload
     from datetime import datetime
     with Lab(args, 'capacity', args.seed, workers=4, endpoint_concurrency=4, tenant_concurrency=4) as lab:
-        endpoint = lab.register()
+        endpoint = lab.create_endpoint()
         lab.fault(endpoint, slow_headers=0.06)
         burst(lab, 'alpha', max(100, args.healthy))
         lab.dispatch()
@@ -331,7 +326,7 @@ def overload(args):
             lab.conn.execute('SELECT singleton FROM admission_guard FOR UPDATE')
             lab.conn.execute('UPDATE tenants SET backlog_cap=20')
         for tenant in ('alpha','beta'):
-            lab.fault(lab.register(tenant), slow_headers=0.06)
+            lab.fault(lab.create_endpoint(tenant), slow_headers=0.06)
         lab.dispatch()
         stages = [('normal',capacity*0.5,args.stage_seconds), ('overload',capacity*2,args.stage_seconds),
                   ('recovery',capacity*0.5,args.stage_seconds)]
@@ -354,14 +349,15 @@ def overload(args):
                                         datetime.fromisoformat(draining)).total_seconds()),
                   'drain_and_shutdown_seconds':(datetime.fromisoformat(lab.now())-datetime.fromisoformat(draining)).total_seconds()})
     with Lab(args, 'rate-limit', args.seed) as lab:
-        lab.register()
+        lab.create_endpoint()
         with lab.conn.transaction():
             lab.conn.execute('SELECT singleton FROM admission_guard FOR UPDATE')
             lab.conn.execute('UPDATE tenants SET token_rate=1,token_burst=2,token_balance=2,last_refill=clock_timestamp()')
-        observations = [lab.publish('alpha', 'rate-'+str(n), '{}') for n in range(6)]
+        raw = payload(lab.seed, 0)
+        observations = [lab.publish('alpha', 'rate-'+str(n), raw) for n in range(6)]
         assert [r['status'] for r in observations]==[202,202,429,429,429,429]
         time.sleep(1.1)
-        observations.append(lab.publish('alpha','rate-recovered','{}'))
+        observations.append(lab.publish('alpha', 'rate-recovered', raw))
         assert observations[-1]['status']==202
         assert lab.conn.execute('SELECT count(*) AS n FROM events').fetchone()['n']==3
         lab.dispatch()
@@ -375,7 +371,7 @@ def circuits(args):
         for enabled in ([False,True] if trial%2==0 else [True,False]):
             with Lab(args, f'circuits-{trial}-{str(enabled).lower()}', args.seed+trial,
                      circuit_breaker_enabled=enabled) as lab:
-                endpoints = {t:lab.register(t) for t in ('alpha','beta')}
+                endpoints = {t:lab.create_endpoint(t) for t in ('alpha','beta')}
                 lab.dispatch()
                 for tenant in endpoints:
                     burst(lab,tenant,1,'warmup')
@@ -403,9 +399,7 @@ def circuits(args):
 
 def inside(args):
     from scripts.local_fixture import main as fixtures
-    from scripts.phase3_fixture import main as receiver_fixtures
     fixtures()
-    receiver_fixtures()
     config = Path('.local/config.json')
     data = json.loads(config.read_text())
     for tenant in data['tenants']:

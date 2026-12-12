@@ -1,151 +1,134 @@
-"""Admission is serialized by one guard; no network calls occur in a transaction."""
-import hashlib
-import json
+"""Serialize endpoint creation and event admission on the same PostgreSQL row."""
 import math
 import re
+from contextlib import contextmanager
 from datetime import timedelta
-from uuid import uuid4
 
 from fastapi import HTTPException
 
-from app.queue_store import receipt
 from app.metrics import emit
+from app.queue_store import receipt
 
 
-EVENT_TYPE_PATTERN = r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}'
+def reject(status, reason, retry_after=1):
+    emit('rejection', reason=reason, status=status)
+    headers = {'Retry-After': str(retry_after)} if status in (429, 503) else None
+    raise HTTPException(status, reason, headers=headers)
 
 
 def valid_event_type(value):
-    return isinstance(value, str) and re.fullmatch(EVENT_TYPE_PATTERN, value) is not None
+    return (isinstance(value, str) and 1 <= len(value) <= 64
+            and re.fullmatch(r'[a-z]+(?:_[a-z]+)*', value) is not None)
 
 
-def reject(status, reason, retry_after=None):
-    headers = None
-    if retry_after is not None:
-        headers = {'Retry-After': str(retry_after)}
-    raise HTTPException(status, detail={'reason': reason}, headers=headers)
+@contextmanager
+def guarded(pool):
+    with pool.connection() as conn, conn.transaction():
+        # At READ COMMITTED the next statement sees the previous holder's commit.
+        if not conn.execute('SELECT singleton FROM admission_guard FOR UPDATE').fetchone():
+            reject(503, 'missing_guard')
+        yield conn
 
 
-def register_endpoint(pool, settings, tenant_id, alias, event_types=('*',)):
-    if (not isinstance(event_types, (list, tuple)) or not 1 <= len(event_types) <= 16
-            or any(value != '*' and not valid_event_type(value) for value in event_types)
-            or len(set(event_types)) != len(event_types)
-            or ('*' in event_types and len(event_types) != 1)):
+def create_endpoint(pool, tenant_id, body):
+    prefix = f'http://receiver:9000/hooks/{tenant_id}/'
+    url = body.get('url')
+    if set(body) != {'url', 'event_types'} or not isinstance(url, str):
+        reject(422, 'invalid_endpoint')
+    match = re.fullmatch(re.escape(prefix) + r'([a-z][a-z0-9_]{0,31})', url)
+    if not match:
+        reject(422, 'invalid_url')
+    destination = prefix + match[1]
+    types = body['event_types']
+    if types != ['*'] and (not isinstance(types, list) or not 1 <= len(types) <= 16
+                          or not all(map(valid_event_type, types)) or len(set(types)) != len(types)):
         reject(422, 'invalid_event_types')
-    binding = None
-    for candidate in settings.bindings:
-        if candidate.tenant_id == tenant_id and candidate.alias == alias:
-            binding = candidate
-            break
-    if binding is None:
-        reject(422, 'unknown_alias')
-    with pool.connection() as conn:
-        with conn.transaction():
-            conn.execute('SELECT singleton FROM admission_guard FOR UPDATE').fetchone()
-            existing = conn.execute('SELECT * FROM endpoints WHERE tenant_id = %s AND alias = %s',
-                                    (tenant_id, alias)).fetchone()
-            if existing is not None:
-                if (existing['id'], existing['receiver_url'], existing['secret_ref']) != (binding.id, binding.url, binding.secret_ref):
-                    reject(409, 'immutable_binding_mismatch')
-                subscriptions = conn.execute('''
-                    SELECT event_type FROM subscriptions WHERE tenant_id = %s AND endpoint_id = %s
-                ''', (tenant_id, existing['id'])).fetchall()
-                if {row['event_type'] for row in subscriptions} != set(event_types):
-                    reject(409, 'immutable_subscriptions_mismatch')
-                return {'endpoint_id': existing['id'], 'alias': alias}, 200
-            cap = conn.execute('SELECT endpoint_cap FROM tenants WHERE id = %s',
-                               (tenant_id,)).fetchone()['endpoint_cap']
-            used = conn.execute('SELECT count(*) AS n FROM endpoints WHERE tenant_id = %s',
-                                (tenant_id,)).fetchone()['n']
-            if used >= cap:
-                reject(429, 'endpoint_cap', 1)
-            conn.execute('''
-                INSERT INTO endpoints (id, tenant_id, alias, receiver_url, secret_ref)
-                VALUES (%s, %s, %s, %s, %s)
-            ''', (binding.id, tenant_id, alias, binding.url, binding.secret_ref))
-            for event_type in sorted(event_types):
-                conn.execute('''
-                    INSERT INTO subscriptions (tenant_id, endpoint_id, event_type) VALUES (%s, %s, %s)
-                ''', (tenant_id, binding.id, event_type))
-    return {'endpoint_id': binding.id, 'alias': alias}, 201
+
+    with guarded(pool) as conn:
+        capacity = conn.execute('''
+            SELECT t.endpoint_cap, count(e.id) AS used, bool_or(e.receiver_url = %s) AS duplicate
+            FROM tenants t LEFT JOIN endpoints e ON e.tenant_id = t.id
+            WHERE t.id = %s GROUP BY t.id
+        ''', (destination, tenant_id)).fetchone()
+        if capacity['duplicate']:
+            reject(409, 'duplicate_url')
+        if capacity['used'] >= capacity['endpoint_cap']:
+            reject(429, 'endpoint_cap')
+        endpoint = conn.execute('''
+            INSERT INTO endpoints (id, tenant_id, receiver_url)
+            VALUES (gen_random_uuid(), %s, %s) RETURNING id AS endpoint_id
+        ''', (tenant_id, destination)).fetchone()
+        conn.execute('''
+            INSERT INTO subscriptions (tenant_id, endpoint_id, event_type)
+            SELECT %s, %s, unnest(%s::text[])
+        ''', (tenant_id, endpoint['endpoint_id'], types))
+    return endpoint
 
 
-def publish(pool, settings, tenant_id, key, raw):
-    with pool.connection() as conn:
-        with conn.transaction():
-            # Separate statement: at READ COMMITTED the next query sees the prior holder's commit.
-            conn.execute('SELECT singleton FROM admission_guard FOR UPDATE').fetchone()
-            event = conn.execute('''
-                SELECT * FROM events WHERE tenant_id = %s AND idempotency_key = %s
-            ''', (tenant_id, key)).fetchone()
-            if event is not None:
-                if event['raw_payload'] != raw:
-                    reject(409, 'idempotency_conflict')
-                emit('duplicate_submission', tenant_id=tenant_id, event_id=event['id'])
-                return receipt(conn, event)
+def publish(pool, settings, tenant_id, key, raw, body):
+    with guarded(pool) as conn:
+        event = conn.execute('''
+            SELECT id, tenant_id, accepted_at, raw_payload FROM events
+            WHERE tenant_id = %s AND idempotency_key = %s
+        ''', (tenant_id, key)).fetchone()
+        if event:
+            if event['raw_payload'] != raw:
+                reject(409, 'idempotency_conflict')
+            emit('duplicate_submission', tenant_id=tenant_id, event_id=event['id'])
+            return receipt(conn, event)
 
-            payload = json.loads(raw)
-            event_type = payload.get('type')
-            if 'type' in payload and not valid_event_type(event_type):
-                reject(422, 'invalid_event_type')
-            endpoints = conn.execute('''
-                SELECT e.id FROM endpoints e WHERE e.tenant_id = %s
-                  AND EXISTS (
-                    SELECT 1 FROM subscriptions s
-                    WHERE s.tenant_id = e.tenant_id AND s.endpoint_id = e.id
-                      AND (s.event_type = '*' OR s.event_type = %s)
-                  )
-                ORDER BY e.alias, e.id
-            ''', (tenant_id, event_type)).fetchall()
-            fanout = len(endpoints)
-            if fanout == 0:
-                registered = conn.execute('SELECT 1 FROM endpoints WHERE tenant_id = %s LIMIT 1',
-                                          (tenant_id,)).fetchone()
-                reject(422, 'no_matching_endpoints' if registered else 'no_endpoints')
-            bucket = admission(conn, settings, tenant_id, fanout)
-
-            event = {'id': uuid4(), 'tenant_id': tenant_id, 'accepted_at': bucket['now_at']}
-            conn.execute('''
-                INSERT INTO events (id, tenant_id, idempotency_key, payload_hash, raw_payload, accepted_at)
-                VALUES (%s, %s, %s, %s, %s, %s)
-            ''', (event['id'], tenant_id, key, hashlib.sha256(raw).digest(), raw, event['accepted_at']))
-            for endpoint in endpoints:
-                conn.execute('''
-                    INSERT INTO deliveries (id, tenant_id, event_id, endpoint_id,
-                                            available_at, created_at, deadline)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s)
-                ''', (uuid4(), tenant_id, event['id'], endpoint['id'], event['accepted_at'],
-                      event['accepted_at'], event['accepted_at'] + timedelta(seconds=settings.delivery_lifetime)))
-            conn.execute('UPDATE tenants SET token_balance = %s, last_refill = %s WHERE id = %s',
-                         (bucket['balance'] - 1, bucket['refill_at'], tenant_id))
-            result = receipt(conn, event)
-        # Commit has completed before a new receipt can leave this function.
-    emit('acceptance', tenant_id=tenant_id, event_id=event['id'], deliveries=fanout)
+        event_type = body.get('type')
+        if not valid_event_type(event_type):
+            reject(422, 'invalid_event_type')
+        endpoints = conn.execute('''
+            SELECT e.id FROM endpoints e WHERE e.tenant_id = %s AND EXISTS (
+                SELECT 1 FROM subscriptions s
+                WHERE (s.tenant_id, s.endpoint_id) = (e.tenant_id, e.id)
+                  AND s.event_type IN ('*', %s)
+            ) ORDER BY e.id
+        ''', (tenant_id, event_type)).fetchall()
+        if not endpoints:
+            reject(422, 'no_matching_endpoints')
+        bucket = admission(conn, settings, tenant_id, len(endpoints))
+        now = bucket['now_at']
+        event = conn.execute('''
+            INSERT INTO events (id, tenant_id, idempotency_key, raw_payload, accepted_at)
+            VALUES (gen_random_uuid(), %s, %s, %s, %s) RETURNING id, tenant_id, accepted_at
+        ''', (tenant_id, key, raw, now)).fetchone()
+        deliveries = conn.execute('''
+            INSERT INTO deliveries (id, tenant_id, event_id, endpoint_id, available_at, created_at, deadline)
+            SELECT gen_random_uuid(), %s, %s, endpoint_id, %s, %s, %s
+            FROM unnest(%s::uuid[]) AS endpoint_id
+        ''', (tenant_id, event['id'], now, now, now + timedelta(seconds=settings.delivery_lifetime),
+              [row['id'] for row in endpoints]))
+        if deliveries.rowcount != len(endpoints):
+            reject(503, 'incomplete_fanout')
+        debit = conn.execute('UPDATE tenants SET token_balance = %s, last_refill = %s WHERE id = %s',
+                             (bucket['balance'] - 1, bucket['refill_at'], tenant_id))
+        if debit.rowcount != 1:
+            reject(503, 'debit_failed')
+        result = receipt(conn, event)
+    emit('acceptance', tenant_id=tenant_id, event_id=event['id'], deliveries=len(endpoints))
     return result
 
 
 def admission(conn, settings, tenant_id, fanout):
-    """Caller holds admission_guard; delayed retries count as outstanding work."""
-    tenant = conn.execute('SELECT * FROM tenants WHERE id = %s', (tenant_id,)).fetchone()
+    """Count delayed retries too. Sample the database clock once after taking the guard."""
     used = conn.execute('''
-        SELECT count(*) AS global_used,
-               count(*) FILTER (WHERE tenant_id = %s) AS tenant_used
+        SELECT count(*) AS global_used, count(*) FILTER (WHERE tenant_id = %s) AS tenant_used
         FROM deliveries WHERE state IN ('ready', 'leased')
     ''', (tenant_id,)).fetchone()
-    if used['tenant_used'] + fanout > tenant['backlog_cap']:
-        reject(429, 'tenant_backlog', 1)
-    if used['global_used'] + fanout > settings.global_cap:
-        reject(503, 'global_backlog', 1)
-
-    # Use DB time after obtaining the guard; a backward clock never creates tokens.
     bucket = conn.execute('''
-        SELECT now_at, GREATEST(last_refill, now_at) AS refill_at,
+        SELECT backlog_cap, token_rate, now_at, GREATEST(last_refill, now_at) AS refill_at,
                LEAST(token_burst, token_balance + token_rate *
                      GREATEST(0, EXTRACT(EPOCH FROM now_at - last_refill))) AS balance
         FROM tenants CROSS JOIN (SELECT clock_timestamp() AS now_at) clock
         WHERE id = %s
     ''', (tenant_id,)).fetchone()
+    if used['tenant_used'] + fanout > bucket['backlog_cap']:
+        reject(429, 'tenant_backlog')
+    if used['global_used'] + fanout > settings.global_cap:
+        reject(503, 'global_backlog')
     if bucket['balance'] < 1:
-        retry = max(1, math.ceil((1 - bucket['balance']) / tenant['token_rate']))
-        reject(429, 'tenant_rate', retry)
+        reject(429, 'tenant_rate', math.ceil((1 - bucket['balance']) / bucket['token_rate']))
     return bucket

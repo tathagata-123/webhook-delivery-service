@@ -12,11 +12,9 @@ from app.metrics import emit
 
 def receipt(conn, event):
     rows = conn.execute('''
-        SELECT d.id AS delivery_id, d.endpoint_id, e.alias
-        FROM deliveries d JOIN endpoints e ON e.id = d.endpoint_id
-        WHERE d.tenant_id = %(tenant)s AND d.event_id = %(event)s
-        ORDER BY e.alias, e.id
-    ''', {'tenant': event['tenant_id'], 'event': event['id']}).fetchall()
+        SELECT id AS delivery_id, endpoint_id FROM deliveries
+        WHERE tenant_id = %s AND event_id = %s ORDER BY endpoint_id
+    ''', (event['tenant_id'], event['id'])).fetchall()
     return {'event_id': event['id'], 'accepted_at': event['accepted_at'], 'deliveries': rows}
 
 
@@ -25,18 +23,17 @@ def event_status(pool, tenant_id, event_id):
         event = conn.execute('''
             SELECT e.id AS event_id, e.accepted_at,
                    json_agg(json_build_object(
-                       'delivery_id', d.id, 'endpoint_id', d.endpoint_id, 'alias', p.alias,
+                       'delivery_id', d.id, 'endpoint_id', d.endpoint_id,
                        'state', d.state, 'claim_count', d.claim_count, 'deadline', d.deadline,
                        'last_status', d.last_status, 'last_outcome', d.last_outcome
-                   ) ORDER BY p.alias, p.id) AS deliveries
+                   ) ORDER BY d.endpoint_id) AS deliveries
             FROM events e
             JOIN deliveries d ON (d.tenant_id, d.event_id) = (e.tenant_id, e.id)
-            JOIN endpoints p ON (p.tenant_id, p.id) = (d.tenant_id, d.endpoint_id)
             WHERE e.tenant_id = %s AND e.id = %s
             GROUP BY e.id
         ''', (tenant_id, event_id)).fetchone()
     if event is None:
-        raise HTTPException(404, detail={'reason': 'not_found'})
+        raise HTTPException(404, detail='not_found')
     return event
 
 
@@ -49,7 +46,7 @@ def delivery_status(pool, tenant_id, delivery_id):
             FROM deliveries WHERE tenant_id = %s AND id = %s
         ''', (tenant_id, delivery_id)).fetchone()
     if delivery is None:
-        raise HTTPException(404, detail={'reason': 'not_found'})
+        raise HTTPException(404, detail='not_found')
     return delivery
 
 
@@ -62,7 +59,6 @@ class Claim:
     claim_number: int
     lease_until: datetime
     receiver_url: str = field(repr=False)
-    secret_ref: str = field(repr=False)
     raw_payload: bytes = field(repr=False)
 
 
@@ -74,7 +70,7 @@ def claim_one(conn, settings, blocked_tenants=(), blocked_endpoints=(), active_i
         if tenant_id is not None:
             params.append(tenant_id)
         row = conn.execute(f'''
-            SELECT d.*, e.raw_payload, p.receiver_url, p.secret_ref
+            SELECT d.*, e.raw_payload, p.receiver_url
             FROM deliveries d JOIN events e ON e.id = d.event_id
                               JOIN endpoints p ON p.id = d.endpoint_id
             WHERE d.state = 'ready' AND d.available_at <= clock_timestamp()
@@ -104,7 +100,7 @@ def claim_one(conn, settings, blocked_tenants=(), blocked_endpoints=(), active_i
               owned['claimed_at'], owned['lease_until']))
         claim = Claim(row['id'], row['tenant_id'], row['endpoint_id'], owned['generation'],
                       owned['claim_count'], owned['lease_until'],
-                      row['receiver_url'], row['secret_ref'], row['raw_payload'])
+                      row['receiver_url'], row['raw_payload'])
     # If COMMIT raises (including an uncertain commit), no claim escapes to a worker.
     emit('claim', tenant_id=claim.tenant_id, delivery_id=claim.id, generation=claim.generation)
     return claim

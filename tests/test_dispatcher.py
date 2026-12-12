@@ -12,7 +12,7 @@ from app import queue_store
 from app.dispatcher import Dispatcher, open_scheduler
 from app.policy import Outcome, http_outcome
 from tests.test_circuit_breaker import Clock
-from tests.test_intake import register, send
+from tests.test_intake import create, send
 from tests.test_scheduling import HeldExecutor
 from tests.test_queue import accept, delivery, expire
 
@@ -27,8 +27,8 @@ def drain(dispatcher, gate):
 @pytest.mark.parametrize('policy', ['fifo', 'fair'])
 def test_slow_calls_bound_submissions_and_caps(service, policy, workers, tenant_cap, endpoint_cap):
     for tenant in ('alpha', 'beta'):
-        for alias in ('primary', 'backup', 'audit'):
-            register(service, alias, tenant)
+        for slug in ('primary', 'backup', 'audit'):
+            create(service, slug, tenant)
         for n in range(3):
             assert send(service, key=str(n), tenant=tenant).status_code == 202
     settings = replace(service.settings, scheduling_policy=policy, workers=workers, tenant_concurrency=tenant_cap,
@@ -78,8 +78,8 @@ def test_expired_running_future_charged_and_active_id_excluded(service, policy, 
             assert delivery(service, id)['generation'] == 1 and len(dispatcher.pending) == 1
             # Free global slots do not free the expired call's endpoint or tenant slot.
             accept(service, key='same-endpoint')
-            register(service, 'backup')
-            register(service, 'audit')
+            create(service, 'backup')
+            create(service, 'audit')
             send(service, key='other-endpoints')
             accept(service, tenant='beta')
             dispatcher.step()
@@ -302,7 +302,7 @@ def test_circuit_blocks_claims_but_healthy_endpoints_and_expiry_progress(service
     d.step()
     circuit = d.circuit_breaker.circuits[endpoint]
     assert circuit.state == 'OPEN' and len(d.pending) == 1
-    register(service, 'backup')
+    create(service, 'backup')
     assert send(service, key='later').status_code == 202
     accept(service, tenant='beta')
     def snapshot():

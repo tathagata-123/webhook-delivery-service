@@ -1,11 +1,10 @@
 """Independent verifier and transactional inbox; local faults never precede verification."""
 import hashlib
 import hmac
-import json
 import os
+import re
 import time
 from contextlib import asynccontextmanager
-from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -18,26 +17,32 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api import AdmissionLimit, read_object
 from app.metrics import emit
+from app.settings import load_signing_keys
 
 
 BODY = SimpleNamespace(max_payload=65536, body_timeout=5)
 
 
-def verify(headers, raw, endpoint, secret, now):
+def verify(headers, raw, path, secret, now):
+    required = ('content-type', 'webhook-version', 'webhook-timestamp', 'webhook-endpoint-id',
+                'webhook-delivery-id', 'webhook-signature')
+    if any(len(headers.getlist(name)) != 1 for name in required):
+        raise HTTPException(401)
+    timestamp = headers['webhook-timestamp']
     try:
-        timestamp = headers['webhook-timestamp']
-        delivery = headers['webhook-delivery-id']
-        if (headers['webhook-version'] != 'v1' or headers['webhook-endpoint-id'] != endpoint
-                or str(UUID(delivery)) != delivery or len(timestamp) > 12
+        endpoint = UUID(headers['webhook-endpoint-id'])
+        delivery = UUID(headers['webhook-delivery-id'])
+        if (headers['webhook-version'] != 'v1' or str(endpoint) != headers['webhook-endpoint-id']
+                or str(delivery) != headers['webhook-delivery-id'] or len(timestamp) > 12
                 or str(int(timestamp)) != timestamp or abs(now - int(timestamp)) > 300):
-            return None
-        prefix = f'v1.{timestamp}.{endpoint}.{delivery}.'.encode('ascii')
-        expected = hmac.new(secret.encode('utf-8'), prefix + raw, hashlib.sha256).hexdigest()
+            raise HTTPException(401)
+        prefix = f'v1.{timestamp}.{path}.{endpoint}.{delivery}.'.encode('ascii')
+        expected = hmac.new(secret.encode(), prefix + raw, hashlib.sha256).hexdigest()
         if hmac.compare_digest(expected, headers['webhook-signature']):
-            return UUID(delivery)
-    except (KeyError, ValueError, TypeError, UnicodeError):
+            return endpoint, delivery
+    except (ValueError, TypeError):
         pass
-    return None
+    raise HTTPException(401)
 
 
 def receive(pool, endpoint, delivery, faults_enabled):
@@ -98,22 +103,15 @@ def receive(pool, endpoint, delivery, faults_enabled):
     return 204
 
 
-def create_app(config=None, database_url=None, faults_enabled=None):
-    if config is None:
-        config = json.loads(Path(os.environ['RECEIVER_CONFIG']).read_text())
+def create_app(signing_keys=None, database_url=None, faults_enabled=None):
+    if signing_keys is None:
+        signing_keys = load_signing_keys()
     if database_url is None:
         database_url = os.environ['RECEIVER_DATABASE_URL']
     if faults_enabled is None:
         faults_enabled = os.environ.get('RECEIVER_FAULTS') == '1'
-    if faults_enabled and (os.environ.get('LOCAL_DEMO') != '1' or not config.get('control_token')):
-        raise ValueError('Faults require LOCAL_DEMO=1 and a separate control token')
-    routes = config['routes']
-    if not 1 <= len(routes) <= 1024 or len({r['endpoint_id'] for r in routes.values()}) != len(routes):
-        raise ValueError('Invalid bounded receiver roster')
-    for path, binding in routes.items():
-        if not path.startswith('/') or path.startswith('/_') or str(UUID(binding['endpoint_id'])) != binding['endpoint_id']:
-            raise ValueError('Invalid receiver route')
-    endpoints = {r['endpoint_id'] for r in routes.values()}
+    if faults_enabled and os.environ.get('LOCAL_DEMO') != '1':
+        raise ValueError('Faults require LOCAL_DEMO=1')
 
     @asynccontextmanager
     async def lifespan(app):
@@ -127,7 +125,7 @@ def create_app(config=None, database_url=None, faults_enabled=None):
         finally:
             await run_in_threadpool(pool.close)
 
-    app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(lifespan=lifespan, redirect_slashes=False, docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(AdmissionLimit, limit=32)
 
     async def unavailable(request, exc):
@@ -141,57 +139,16 @@ def create_app(config=None, database_url=None, faults_enabled=None):
             conn.execute('SELECT 1 FROM inbox LIMIT 1')
         return {'status': 'ready'}
 
-    @app.post('/_local/faults/{endpoint_id}')
-    async def control(endpoint_id: UUID, request: Request):
-        if not faults_enabled:
-            raise HTTPException(404)
-        token = request.headers.get('x-control-token', '')
-        if len(token) > 256 or not hmac.compare_digest(token.encode(), config['control_token'].encode()):
-            raise HTTPException(403)
-        if str(endpoint_id) not in endpoints:
-            raise HTTPException(404)
-        _, body = await read_object(request, BODY)
-        if body == {'release': True}:
-            def release():
-                with app.state.pool.connection() as conn:
-                    conn.execute('UPDATE faults SET released = true WHERE endpoint_id = %s', (endpoint_id,))
-            await run_in_threadpool(release)
-            return {'released': True}
-        allowed = {'statuses', 'slow_headers', 'commit_delay', 'rollback_once', 'gate_once'}
-        statuses = body.get('statuses', [])
-        if (set(body) - allowed or not isinstance(statuses, list) or len(statuses) > 32
-                or any(type(s) is not int or s not in (400, 401, 403, 404, 410, 422, 429, 503) for s in statuses)
-                or any(type(body.get(k, 0)) not in (int, float) or not 0 <= body.get(k, 0) <= 30
-                       for k in ('slow_headers', 'commit_delay'))
-                or any(type(body.get(k, False)) is not bool for k in ('rollback_once', 'gate_once'))):
-            raise HTTPException(422)
-        def configure():
-            with app.state.pool.connection() as conn:
-                conn.execute('''
-                    INSERT INTO faults (endpoint_id, statuses, slow_headers, commit_delay, rollback_once, gate_once)
-                    VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (endpoint_id) DO UPDATE
-                    SET statuses = EXCLUDED.statuses, slow_headers = EXCLUDED.slow_headers,
-                        commit_delay = EXCLUDED.commit_delay, rollback_once = EXCLUDED.rollback_once,
-                        gate_once = EXCLUDED.gate_once, gate_entered = false, released = false
-                ''', (endpoint_id, statuses, body.get('slow_headers', 0), body.get('commit_delay', 0),
-                      body.get('rollback_once', False), body.get('gate_once', False)))
-        await run_in_threadpool(configure)
-        return {'configured': True}
-
-    @app.post('/{path:path}')
-    async def webhook(path: str, request: Request):
-        binding = routes.get('/' + path)
-        if binding is None:
+    @app.post('/hooks/{tenant_id}/{slug}')
+    async def webhook(tenant_id: UUID, slug: str, request: Request):
+        secret = signing_keys.get(str(tenant_id))
+        path = f'/hooks/{tenant_id}/{slug}'
+        if (not secret or not re.fullmatch(r'[a-z][a-z0-9_]{0,31}', slug)
+                or request.scope.get('raw_path') != path.encode() or request.scope['query_string']):
             raise HTTPException(404)
         raw, _ = await read_object(request, BODY)
-        names = ('webhook-version', 'webhook-timestamp', 'webhook-endpoint-id', 'webhook-delivery-id', 'webhook-signature')
-        if any(len(request.headers.getlist(name)) != 1 for name in names):
-            raise HTTPException(401)
-        delivery = verify(request.headers, raw, binding['endpoint_id'], binding['secret'], time.time())
-        if delivery is None:
-            emit('receiver_rejection', reason='signature')
-            raise HTTPException(401)
-        status = await run_in_threadpool(receive, app.state.pool, UUID(binding['endpoint_id']), delivery, faults_enabled)
+        endpoint, delivery = verify(request.headers, raw, path, secret, time.time())
+        status = await run_in_threadpool(receive, app.state.pool, endpoint, delivery, faults_enabled)
         return Response(status_code=status, headers={'Retry-After': '1'} if status in (429, 503) else None)
 
     return app

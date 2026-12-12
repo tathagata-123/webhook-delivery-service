@@ -8,7 +8,7 @@ import pytest
 from app.dispatcher import Dispatcher
 from app.policy import http_outcome
 from app.settings import load_settings
-from tests.test_intake import register, send
+from tests.test_intake import create, send
 from tests.test_queue import accept, delivery
 
 
@@ -63,7 +63,7 @@ def test_deterministic_trace_and_idle_wrap(service, policy):
 def test_capped_old_endpoint_does_not_hide_later_one(service, policy):
     first = accept(service)
     accept(service, key='old-capped')
-    register(service, 'backup')
+    create(service, 'backup')
     send(service, key='later')
     settings = replace(service.settings, scheduling_policy=policy, workers=4,
                        tenant_concurrency=4, endpoint_concurrency=1)

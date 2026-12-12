@@ -94,7 +94,7 @@ def test_inconclusive_probe_reopens_without_changing_failure_count(reason):
     ('circuit_breaker_failure_threshold', [0, -1, 1001, 1.5, True, float('inf'), float('nan')]),
     ('circuit_breaker_cooldown_seconds', [0, -1, 3601, True, '30', 10 ** 1000, float('inf'), float('nan')])])
 def test_settings_bounds(name, values):
-    settings = Settings('', (), ())
+    settings = Settings('', ())
     assert not settings.circuit_breaker_enabled
     assert settings.circuit_breaker_failure_threshold == 5
     assert settings.circuit_breaker_cooldown_seconds == 30

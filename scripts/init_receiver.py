@@ -33,9 +33,12 @@ def main():
         admin.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(
             sql.Identifier(sender_database), sql.Identifier(sender_role)))
         admin.execute(sql.SQL('GRANT USAGE ON SCHEMA public TO {}').format(sql.Identifier(sender_role)))
-        admin.execute(sql.SQL('''GRANT SELECT, INSERT, UPDATE ON admission_guard, tenants, endpoints,
-                         events, deliveries, attempts TO {}''').format(sql.Identifier(sender_role)))
-        admin.execute(sql.SQL('GRANT SELECT, INSERT ON subscriptions TO {}').format(sql.Identifier(sender_role)))
+        runtime = sql.Identifier(sender_role)
+        admin.execute(sql.SQL('REVOKE UPDATE, DELETE ON endpoints, subscriptions, events FROM {}').format(runtime))
+        admin.execute(sql.SQL('GRANT SELECT, INSERT ON endpoints, subscriptions, events TO {}').format(runtime))
+        admin.execute(sql.SQL('GRANT SELECT, UPDATE ON admission_guard TO {}').format(runtime))
+        admin.execute(sql.SQL('GRANT SELECT, UPDATE (token_balance, last_refill) ON tenants TO {}').format(runtime))
+        admin.execute(sql.SQL('GRANT SELECT, INSERT, UPDATE ON deliveries, attempts TO {}').format(runtime))
         exists = admin.execute('SELECT 1 FROM pg_database WHERE datname = %s', (receiver_database,)).fetchone()
         if not exists:
             admin.execute(sql.SQL('CREATE DATABASE {}').format(sql.Identifier(receiver_database)))
@@ -51,10 +54,11 @@ def main():
                 conn.execute(Path('sql/receiver.sql').read_text())
             elif tables != {'inbox', 'business', 'arrivals', 'faults'}:
                 raise SystemExit('Refusing an unrelated receiver database')
-            conn.execute(sql.SQL('GRANT USAGE ON SCHEMA public TO {}').format(
-                sql.Identifier(receiver_role)))
-            conn.execute(sql.SQL('GRANT SELECT, INSERT, UPDATE ON inbox, business, arrivals, faults TO {}').format(
-                sql.Identifier(receiver_role)))
+            runtime = sql.Identifier(receiver_role)
+            conn.execute(sql.SQL('GRANT USAGE ON SCHEMA public TO {}').format(runtime))
+            conn.execute(sql.SQL('GRANT SELECT, INSERT ON inbox TO {}').format(runtime))
+            conn.execute(sql.SQL('GRANT SELECT, INSERT, UPDATE ON business, arrivals TO {}').format(runtime))
+            conn.execute(sql.SQL('GRANT SELECT, UPDATE ON faults TO {}').format(runtime))
     # Verify existing passwords instead of silently rotating them on a repeated run.
     for role, variable in ROLES.items():
         database = sender_database if role == sender_role else receiver_database

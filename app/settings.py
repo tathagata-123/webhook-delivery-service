@@ -4,24 +4,13 @@ import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlsplit
 from uuid import UUID
-
-
-@dataclass(frozen=True)
-class Binding:
-    tenant_id: UUID
-    alias: str
-    id: UUID
-    url: str
-    secret_ref: str
 
 
 @dataclass(frozen=True)
 class Settings:
     database_url: str
     tenants: tuple
-    bindings: tuple[Binding, ...]
     pool_size: int = 4
     pool_timeout: float = 0.5
     lock_timeout_ms: int = 500
@@ -72,10 +61,17 @@ class Settings:
             raise ValueError('Provision at most 128 tenants')
 
 
+def load_signing_keys():
+    keys = json.loads(Path(os.environ['SIGNING_PATH']).read_text())
+    if not keys or any(str(UUID(t)) != t or not isinstance(k, str) or not k for t, k in keys.items()):
+        raise ValueError('Invalid tenant signing keys')
+    return keys
+
+
 def load_settings() -> Settings:
     config = json.loads(Path(os.environ['CONFIG_PATH']).read_text())
-    if not 1 <= len(config['tenants']) <= 128 or len(config['bindings']) > 1024:
-        raise ValueError('Provision 1..128 tenants and at most 1024 bindings')
+    if not 1 <= len(config['tenants']) <= 128:
+        raise ValueError('Provision 1..128 tenants')
     local = os.environ.get('LOCAL_DEMO') == '1'
     if config.get('local_demo') and not local:
         raise ValueError('Demo credentials require LOCAL_DEMO=1')
@@ -95,24 +91,6 @@ def load_settings() -> Settings:
             raise ValueError('Tenant IDs and all credentials must be distinct')
         tenant_ids.add(tenant_id)
         hashes.add(tenant['credential_hash'])
-    bindings = []
-    aliases = set()
-    endpoint_ids = set()
-    for row in config['bindings']:
-        binding = Binding(UUID(row['tenant_id']), row['alias'], UUID(row['id']),
-                          row['url'], row['secret_ref'])
-        url = urlsplit(binding.url)
-        local_http = local and url.scheme == 'http' and url.hostname == 'receiver' and url.port == 9000
-        if (url.scheme != 'https' and not local_http) or not url.hostname or url.username or url.password or url.fragment:
-            raise ValueError('Bindings require HTTPS, except the explicit local receiver:9000')
-        if binding.tenant_id not in tenant_ids or not binding.secret_ref or not 1 <= len(binding.alias) <= 64:
-            raise ValueError('Invalid trusted binding')
-        key = (binding.tenant_id, binding.alias)
-        if key in aliases or binding.id in endpoint_ids:
-            raise ValueError('Duplicate trusted binding')
-        aliases.add(key)
-        endpoint_ids.add(binding.id)
-        bindings.append(binding)
     overrides = {}
     enabled = os.environ.get('CIRCUIT_BREAKER_ENABLED', 'false').strip().lower()
     if enabled not in ('true', 'false'):
@@ -127,6 +105,6 @@ def load_settings() -> Settings:
                  'circuit_breaker_cooldown_seconds'):
         if name.upper() in os.environ:
             overrides[name] = float(os.environ[name.upper()])
-    return Settings(os.environ['DATABASE_URL'], tuple(config['tenants']), tuple(bindings),
+    return Settings(os.environ['DATABASE_URL'], tuple(config['tenants']),
                     scheduling_policy=os.environ.get('SCHEDULING_POLICY', 'fifo'),
                     **overrides)

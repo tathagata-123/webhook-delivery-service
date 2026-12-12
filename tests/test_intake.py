@@ -1,31 +1,30 @@
-import hashlib
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
+from copy import copy
 from dataclasses import replace
 from decimal import Decimal
-from threading import Barrier
 from time import monotonic, sleep
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
 from app.api import create_app
-from app.intake import publish
-from app.settings import Binding
 
 
-RAW = b'{ "kind": "created", "n": 1 }\n'
+RAW = b'{ "type": "order_created", "n": 1 }\n'
 
 
 def headers(service, tenant='alpha', key='one'):
-    return {'Authorization': 'Bearer ' + service.secrets[tenant + '_token'],
+    return {'Authorization': 'Bearer ' + service.tokens[tenant],
             'Content-Type': 'application/json', 'Idempotency-Key': key}
 
 
-def register(service, alias='primary', tenant='alpha'):
-    return service.client.post('/v1/endpoints', headers=headers(service, tenant), json={'alias': alias})
+def create(service, slug='primary', tenant='alpha', event_types=('*',)):
+    url = f'http://receiver:9000/hooks/{getattr(service, tenant)}/{slug}'
+    return service.client.post('/v1/endpoints', headers=headers(service, tenant),
+                               json={'url': url, 'event_types': event_types})
 
 
 def send(service, key='one', raw=RAW, tenant='alpha'):
@@ -46,32 +45,31 @@ def bucket(service):
 
 
 def test_receipt_exact_bytes_and_duplicate_at_capacity_after_registration(service):
-    assert register(service).status_code == 201
-    assert register(service).status_code == 200
-    assert register(service, 'backup').status_code == 201
+    ids = sorted(create(service, slug).json()['endpoint_id'] for slug in ('primary', 'backup'))
     service.conn.execute("UPDATE tenants SET backlog_cap = 2, last_refill = clock_timestamp() + interval '1 hour'")
     first = send(service)
     assert first.status_code == 202
     assert set(first.json()) == {'event_id', 'accepted_at', 'deliveries'}
-    assert [d['alias'] for d in first.json()['deliveries']] == ['backup', 'primary']
+    assert [d['endpoint_id'] for d in first.json()['deliveries']] == ids
+    assert all(set(d) == {'endpoint_id', 'delivery_id'} for d in first.json()['deliveries'])
     charged = bucket(service)
     assert charged['token_balance'] == 9
-    assert register(service, 'audit').status_code == 201
+    assert create(service, 'audit').status_code == 201
     assert send(service).json() == first.json()
     assert bucket(service) == charged
-    conflict = send(service, raw=b'{"n":1,"kind":"created"}')
+    conflict = send(service, raw=RAW.rstrip())
     assert conflict.status_code == 409
     full = send(service, key='two')
-    assert full.status_code == 429 and full.json()['detail']['reason'] == 'tenant_backlog'
+    assert full.status_code == 429 and full.json()['detail'] == 'tenant_backlog'
     assert full.headers['retry-after'] == '1'
     assert bucket(service) == charged
     assert counts(service) == {'events': 1, 'deliveries': 2, 'attempts': 0}
     event = service.conn.execute('SELECT * FROM events').fetchone()
-    assert event['raw_payload'] == RAW and event['payload_hash'] == hashlib.sha256(RAW).digest()
+    assert event['raw_payload'] == RAW
     assert event['accepted_at'].tzinfo is not None
     status = service.client.get('/v1/events/' + first.json()['event_id'], headers=headers(service))
     destinations = status.json()['deliveries']
-    assert [d['alias'] for d in destinations] == ['backup', 'primary']
+    assert [d['endpoint_id'] for d in destinations] == ids
     assert all(d['state'] == 'ready' and d['claim_count'] == 0 for d in destinations)
     delivery_id = first.json()['deliveries'][0]['delivery_id']
     detail = service.client.get('/v1/deliveries/' + delivery_id, headers=headers(service)).json()
@@ -82,29 +80,48 @@ def test_receipt_exact_bytes_and_duplicate_at_capacity_after_registration(servic
     assert detail['endpoint_id'] == destinations[0]['endpoint_id']
 
 
+def race(service, *actions, held_sql=None, **overrides):
+    # Hold the guard until every request is observably waiting on its own backend.
+    settings = replace(service.settings, lock_timeout_ms=3000, pool_timeout=3, **overrides)
+    with TestClient(create_app(settings)) as client, ThreadPoolExecutor(max_workers=len(actions)) as threads:
+        concurrent = copy(service)
+        concurrent.client = client
+        with psycopg.connect(settings.database_url) as holder:
+            holder.execute('SELECT singleton FROM admission_guard FOR UPDATE')
+            if held_sql:
+                holder.execute(held_sql)
+            futures = [threads.submit(action, concurrent) for action in actions]
+            end = monotonic() + 2
+            while monotonic() < end:
+                waiting = service.conn.execute('''
+                    SELECT count(DISTINCT pid) AS n FROM pg_stat_activity
+                    WHERE datname = current_database() AND wait_event_type = 'Lock'
+                      AND query LIKE 'SELECT singleton FROM admission_guard FOR UPDATE%'
+                ''').fetchone()['n']
+                if waiting == len(actions):
+                    break
+                sleep(0.01)
+            assert waiting == len(actions)
+        return [future.result() for future in futures]
+
+
 @pytest.mark.parametrize('different', [False, True])
 def test_parallel_duplicate_bodies(service, different):
-    register(service)
+    create(service)
     service.conn.execute("UPDATE tenants SET last_refill = clock_timestamp() + interval '1 hour'")
-    barrier = Barrier(4)
-    def submit(i):
-        barrier.wait()
-        return send(service, raw=(b'{"i":%d}' % i) if different else RAW)
-    with ThreadPoolExecutor(max_workers=4) as threads:
-        responses = list(threads.map(submit, range(4)))
-    successes = [r for r in responses if r.status_code == 202]
-    assert len(successes) == (1 if different else 4)
-    assert all(r.status_code in (202, 409) for r in responses)
-    assert all(r.json() == successes[0].json() for r in successes)
+    responses = race(service, send, lambda s: send(s, raw=RAW.rstrip() if different else RAW))
+    assert sorted(r.status_code for r in responses) == [202, 409 if different else 202]
+    if not different:
+        assert responses[0].json() == responses[1].json()
     assert counts(service) == {'events': 1, 'deliveries': 1, 'attempts': 0}
     assert bucket(service)['token_balance'] == 9
 
 
 def test_tenant_namespace_and_foreign_ids(service):
-    register(service)
-    register(service, tenant='beta')
+    create(service)
+    create(service, tenant='beta')
     a = send(service).json()
-    b = send(service, raw=b'{"beta": true}', tenant='beta').json()
+    b = send(service, raw=b'{"type":"order_created","tenant_id":"alpha"}', tenant='beta').json()
     assert a['event_id'] != b['event_id']
     for path, foreign in [('events', a['event_id']), ('deliveries', a['deliveries'][0]['delivery_id'])]:
         foreign_response = service.client.get(f'/v1/{path}/{foreign}', headers=headers(service, 'beta'))
@@ -127,56 +144,34 @@ def test_missing_endpoints_and_credentials(service):
     assert counts(service) == {'events': 0, 'deliveries': 0, 'attempts': 0}
 
 
-def test_trusted_aliases_and_endpoint_cap(service):
-    assert register(service, 'https://evil.example').status_code == 422
-    response = service.client.post('/v1/endpoints', headers=headers(service),
-                                   json={'alias': 'primary', 'url': 'https://evil.example'})
-    assert response.status_code == 422
-    bindings = []
-    for i in range(9):
-        bindings.append(Binding(UUID(service.alpha), f'alias{i}', uuid4(),
-                                f'https://trusted.example/{i}', 'test-secret-ref'))
-    settings = replace(service.settings, bindings=tuple(bindings))
-    with TestClient(create_app(settings)) as client:
-        for i in range(8):
-            assert client.post('/v1/endpoints', headers=headers(service), json={'alias': f'alias{i}'}).status_code == 201
-        assert client.post('/v1/endpoints', headers=headers(service), json={'alias': 'alias8'}).status_code == 429
-        assert client.post('/v1/endpoints', headers=headers(service), json={'alias': 'alias0'}).status_code == 200
-        response = client.post('/v1/events', headers=headers(service), content=RAW)
-        assert response.status_code == 202 and len(response.json()['deliveries']) == 8
-    assert counts(service)['deliveries'] == 8
+def test_endpoint_cap_race_and_duplicate_priority(service):
+    service.conn.execute('UPDATE tenants SET endpoint_cap = 1')
+    results = race(service, create, lambda s: create(s, 'backup'))
+    assert sorted(r.status_code for r in results) == [201, 429]
+    winner = 'primary' if results[0].status_code == 201 else 'backup'
+    assert create(service, winner, event_types=['other']).status_code == 409
+    assert send(service).status_code == 202
+    assert counts(service)['deliveries'] == 1
 
 
 @pytest.mark.parametrize('global_limit', [False, True])
 def test_final_slot_contention(service, global_limit):
-    register(service)
-    register(service, tenant='beta')
-    settings = service.settings
-    if global_limit:
-        settings = replace(settings, global_cap=1)
-    else:
+    create(service)
+    create(service, tenant='beta')
+    if not global_limit:
         service.conn.execute('UPDATE tenants SET backlog_cap = 1')
-    barrier = Barrier(2)
-    with TestClient(create_app(settings)) as client:
-        def submit(i):
-            barrier.wait()
-            tenant = 'beta' if global_limit and i else 'alpha'
-            return client.post('/v1/events', headers=headers(service, tenant, str(i)), content=RAW)
-        with ThreadPoolExecutor(max_workers=2) as threads:
-            responses = list(threads.map(submit, range(2)))
-        winner = next(i for i in range(2) if responses[i].status_code == 202)
-        tenant = 'beta' if global_limit and winner else 'alpha'
-        duplicate = client.post('/v1/events', headers=headers(service, tenant, str(winner)), content=RAW)
-        assert duplicate.status_code == 202 and duplicate.json() == responses[winner].json()
+    tenant = 'beta' if global_limit else 'alpha'
+    responses = race(service, send, lambda s: send(s, key='two', tenant=tenant),
+                     global_cap=1 if global_limit else 2)
     assert sorted(r.status_code for r in responses) == [202, 503 if global_limit else 429]
     rejected = next(r for r in responses if r.status_code != 202)
-    assert rejected.json()['detail']['reason'] == ('global_backlog' if global_limit else 'tenant_backlog')
+    assert rejected.json()['detail'] == ('global_backlog' if global_limit else 'tenant_backlog')
     assert counts(service) == {'events': 1, 'deliveries': 1, 'attempts': 0}
 
 
 def test_delayed_ready_and_leased_count_toward_capacity(service):
-    register(service)
-    register(service, 'backup')
+    create(service)
+    create(service, 'backup')
     send(service)
     service.conn.execute('UPDATE tenants SET backlog_cap = 3')
     service.conn.execute("UPDATE deliveries SET available_at = clock_timestamp() + interval '1 day'")
@@ -192,10 +187,9 @@ def test_delayed_ready_and_leased_count_toward_capacity(service):
 
 
 def test_rollback_halfway_through_fanout_and_token_update(service):
-    register(service)
-    register(service, 'backup')
+    create(service)
+    create(service, 'backup')
     before = bucket(service)
-    # Fail on the second destination: alias order is backup, primary.
     service.conn.execute('''
         CREATE FUNCTION fail_second_delivery() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
@@ -210,7 +204,7 @@ def test_rollback_halfway_through_fanout_and_token_update(service):
     ''')
     try:
         with pytest.raises(psycopg.errors.RaiseException):
-            publish(service.app.state.pool, service.settings, UUID(service.alpha), 'rollback', RAW)
+            send(service, key='rollback')
         assert counts(service) == {'events': 0, 'deliveries': 0, 'attempts': 0}
         assert bucket(service) == before
     finally:
@@ -223,7 +217,7 @@ def test_rollback_halfway_through_fanout_and_token_update(service):
     ''')
     try:
         with pytest.raises(psycopg.errors.RaiseException):
-            publish(service.app.state.pool, service.settings, UUID(service.alpha), 'rollback', RAW)
+            send(service, key='rollback')
         assert counts(service) == {'events': 0, 'deliveries': 0, 'attempts': 0}
         assert bucket(service) == before
     finally:
@@ -232,8 +226,8 @@ def test_rollback_halfway_through_fanout_and_token_update(service):
 
 
 def test_token_fractional_refill_and_burst(service):
-    register(service)
-    register(service, 'backup')
+    create(service)
+    create(service, 'backup')
     service.conn.execute('''
         UPDATE tenants SET token_balance = 0.25, token_rate = 0.5,
                            last_refill = clock_timestamp() - interval '2 seconds' WHERE id = %s
@@ -251,7 +245,7 @@ def test_token_fractional_refill_and_burst(service):
 
 
 def test_backward_clock_and_rate_rejection_do_not_charge(service):
-    register(service)
+    create(service)
     service.conn.execute("UPDATE tenants SET token_balance = 2, last_refill = clock_timestamp() + interval '1 hour'")
     before = bucket(service)
     assert send(service).status_code == 202
@@ -259,54 +253,66 @@ def test_backward_clock_and_rate_rejection_do_not_charge(service):
     assert send(service, key='two').status_code == 202
     exhausted = bucket(service)
     response = send(service, key='three')
-    assert response.status_code == 429 and response.json()['detail']['reason'] == 'tenant_rate'
+    assert response.status_code == 429 and response.json()['detail'] == 'tenant_rate'
     assert int(response.headers['retry-after']) >= 1
     assert bucket(service) == exhausted
     assert send(service).status_code == 202  # Duplicate bypasses empty bucket.
 
 
 def test_guard_and_pool_rejections(service):
-    register(service)
+    create(service)
     before = bucket(service)
     with service.conn.transaction():
         service.conn.execute('SELECT singleton FROM admission_guard FOR UPDATE')
         start = monotonic()
         response = send(service)
         assert monotonic() - start < 3
-        assert response.status_code == 503 and response.json()['detail']['reason'] == 'guard_busy'
+        assert response.status_code == 503 and response.json()['detail'] == 'database_unavailable'
         assert response.headers['retry-after'] == '1'
-        response = register(service, 'backup')
-        assert response.status_code == 503 and response.json()['detail']['reason'] == 'guard_busy'
+        response = create(service, 'backup')
+        assert response.status_code == 503 and response.json()['detail'] == 'database_unavailable'
     with ExitStack() as stack:
         for _ in range(service.settings.pool_size):
             stack.enter_context(service.app.state.pool.connection(timeout=3))
         response = send(service)
-        assert response.status_code == 503 and response.json()['detail']['reason'] == 'pool_busy'
+        assert response.status_code == 503 and response.json()['detail'] == 'database_unavailable'
     assert counts(service)['events'] == 0
     assert bucket(service) == before
     assert send(service).status_code == 202
 
 
 def test_guard_waiter_sees_previous_commit(service):
-    register(service)
-    settings = replace(service.settings, lock_timeout_ms=2000)
-    with TestClient(create_app(settings)) as client:
-        with ThreadPoolExecutor(max_workers=1) as executor:
-            with service.conn.transaction():
-                service.conn.execute('SELECT singleton FROM admission_guard FOR UPDATE')
-                # Exhaust the bucket in the independent holder's uncommitted transaction.
-                service.conn.execute("UPDATE tenants SET token_balance = 0, last_refill = clock_timestamp() + interval '1 hour'")
-                pending = executor.submit(client.post, '/v1/events', headers=headers(service), content=RAW)
-                end = monotonic() + 1
-                while monotonic() < end:
-                    waiting = service.conn.execute('''
-                        SELECT count(*) AS n FROM pg_stat_activity
-                        WHERE datname = current_database() AND wait_event_type = 'Lock'
-                    ''').fetchone()['n']
-                    if waiting:
-                        break
-                    sleep(0.01)
-                assert waiting == 1
-            response = pending.result()
-            assert response.status_code == 429 and response.json()['detail']['reason'] == 'tenant_rate'
+    create(service)
+    response, = race(service, send, held_sql='''
+        UPDATE tenants SET token_balance = 0, last_refill = clock_timestamp() + interval '1 hour'
+    ''')
+    assert response.status_code == 429 and response.json()['detail'] == 'tenant_rate'
     assert counts(service)['events'] == 0
+
+
+def test_missing_guard_fails_closed(service):
+    create(service)
+    service.conn.execute('DELETE FROM admission_guard')
+    for response in (create(service, 'backup'), send(service), service.client.get('/readyz')):
+        assert response.status_code == 503
+    assert service.conn.execute('SELECT count(*) AS n FROM endpoints').fetchone()['n'] == 1
+    assert counts(service)['events'] == 0
+
+
+def test_lost_acceptance_reply_resolved_with_same_key(service, monkeypatch):
+    create(service)
+    pool = service.app.state.pool
+    connection = pool.connection
+
+    @contextmanager
+    def lose_reply():
+        with connection() as conn:
+            yield conn
+        raise psycopg.OperationalError('injected lost commit reply')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pool, 'connection', lose_reply)
+        assert send(service).status_code == 503
+    original = service.conn.execute('SELECT id FROM events').fetchone()
+    assert send(service).json()['event_id'] == str(original['id'])
+    assert counts(service)['events'] == 1 and bucket(service)['token_balance'] == 9

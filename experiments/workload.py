@@ -10,7 +10,7 @@ from threading import Event
 
 from app.dispatcher import Dispatcher, open_scheduler
 from app.metrics import emit
-from app.settings import load_settings
+from app.settings import load_settings, load_signing_keys
 from app.worker import make_client, send_once
 
 
@@ -67,7 +67,7 @@ def offers(lab, stages, concurrency=8, pending_limit=16):
 
 def dispatcher():
     settings = load_settings()
-    secrets = json.loads(Path('.local/signing.json').read_text())
+    signing_keys = load_signing_keys()
     stop = Event()
     for signum in (signal.SIGTERM, signal.SIGINT):
         signal.signal(signum, lambda *_: stop.set())
@@ -75,7 +75,7 @@ def dispatcher():
         with ThreadPoolExecutor(max_workers=settings.workers) as executor:
             def send(claim):
                 emit('outbound_call', delivery_id=claim.id, generation=claim.generation)
-                result = send_once(client, claim, secrets)
+                result = send_once(client, claim, signing_keys)
                 emit('outbound_result', delivery_id=claim.id, generation=claim.generation,
                      outcome=result.category, status=result.status)
                 return result

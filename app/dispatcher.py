@@ -1,13 +1,10 @@
 """One scheduler session, one accounting thread, at most W submitted HTTP futures."""
-import json
 import logging
-import os
 import random
 import signal
 import time
 from collections import Counter
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from pathlib import Path
 from threading import Event
 from uuid import UUID
 
@@ -17,7 +14,7 @@ from psycopg.rows import dict_row
 from app import queue_store
 from app.circuit_breaker import CircuitBreaker
 from app.metrics import emit
-from app.settings import load_settings
+from app.settings import load_settings, load_signing_keys
 from app.worker import make_client, send_once
 
 
@@ -172,9 +169,9 @@ class Dispatcher:
 
 def main():
     logging.basicConfig(level=logging.INFO, format='%(levelname)s %(message)s')
-    logging.getLogger('httpx').setLevel(logging.WARNING)  # URLs may carry private query values.
+    logging.getLogger('httpx').setLevel(logging.WARNING)
     settings = load_settings()
-    secrets = json.loads(Path(os.environ.get('SECRETS_PATH', '.local/secrets.json')).read_text())
+    signing_keys = load_signing_keys()
     stop = Event()
     for signum in (signal.SIGTERM, signal.SIGINT):
         signal.signal(signum, lambda *_: stop.set())
@@ -184,7 +181,7 @@ def main():
             with make_client(settings.workers) as client:
                 with ThreadPoolExecutor(max_workers=settings.workers) as executor:
                     dispatcher = Dispatcher(conn, settings, executor,
-                                            lambda claim: send_once(client, claim, secrets), stop)
+                                            lambda claim: send_once(client, claim, signing_keys), stop)
                     dispatcher.run()
     except Exception as exc:
         # Exception messages can contain URLs, credentials or arbitrary receiver text.
