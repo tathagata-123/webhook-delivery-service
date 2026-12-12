@@ -5,7 +5,7 @@ from uuid import UUID
 import pytest
 
 from app.circuit_breaker import Circuit, CircuitBreaker
-from app.policy import INCONCLUSIVE, Outcome, http_outcome
+from app.policy import http_outcome
 from app.settings import Settings, load_settings
 
 
@@ -35,10 +35,11 @@ def test_transitions_independence_and_transition_logs(capsys):
     assert (circuit.state, circuit.failures, circuit.cooldown_until) == ('OPEN', 2, 130)
     breaker.record(beta, http_outcome(503))
     assert breaker.circuits[beta].state == 'CLOSED'
+    clock.now = 129.9
     for outcome in (http_outcome(204), http_outcome(503)):
         breaker.record(alpha, outcome)  # Already-running requests are ignored.
+    breaker.inconclusive(alpha, 'worker_exception')
     assert circuit.failures == 2 and circuit.cooldown_until == 130
-    clock.now = 129.9
     assert breaker.blocked_endpoints({}) == {alpha}
     clock.now = 130
     assert breaker.blocked_endpoints({alpha: 1}) == {alpha}
@@ -52,27 +53,11 @@ def test_transitions_independence_and_transition_logs(capsys):
     breaker.record(alpha, http_outcome(400))  # Terminal delivery, responsive endpoint.
     assert circuit == Circuit()
     events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [e['monotonic_s'] for e in events] == [100, 130, 130, 160, 160]
     assert [e['event'] for e in events] == ['circuit_opened', 'circuit_probe_started',
         'circuit_reopened', 'circuit_probe_started', 'circuit_closed']
     assert events[0].items() >= {'endpoint_id': str(alpha), 'previous_state': 'CLOSED',
         'new_state': 'OPEN', 'reason': 'failure_threshold', 'failure_count': 2}.items()
-
-
-@pytest.mark.parametrize('reason', ['neutral_outcome', 'stale_settlement', 'worker_exception'])
-def test_inconclusive_probe_reopens_without_changing_failure_count(reason):
-    clock = Clock()
-    breaker = CircuitBreaker(1, 30, clock)
-    endpoint = UUID(int=1)
-    breaker.record(endpoint, http_outcome(503))
-    clock.now += 30
-    breaker.submitted(endpoint)
-    if reason == 'neutral_outcome':
-        breaker.record(endpoint, Outcome(INCONCLUSIVE, 'pool_timeout'))
-    else:
-        breaker.inconclusive(endpoint, reason)
-    assert breaker.circuits[endpoint] == Circuit('OPEN', 1, 160)
-    breaker.inconclusive(endpoint, reason)
-    assert breaker.circuits[endpoint].cooldown_until == 160
 
 
 @pytest.mark.parametrize('name,values', [

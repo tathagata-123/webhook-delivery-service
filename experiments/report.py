@@ -108,6 +108,8 @@ def save_trial(lab, extra):
         'peak_workers':max(peaks or [0]), 'peak_global_backlog':max([sum(t['outstanding'] for t in s['tenants']) for s in lab.samples] or [0]),
         'receiver_inbox_total':total_inbox,'receiver_effects_total':effects,
         'samples':lab.samples,**extra}
+    if 'enabled' in extra or 'policy' in extra:
+        record['pending_events'] = [r for r in log if r['event'] == 'futures' and r['delivery_id'] in ids]
     if 'enabled' in extra:
         transitions=[r for r in log if r.get('event','').startswith('circuit_')]
         record['transitions']=transitions

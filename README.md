@@ -85,9 +85,10 @@ Use the API container to read the current queue summary.
 webhook_compose exec -T api python -m app.metrics
 ```
 
-Recreate the dispatcher to enable circuits and fair scheduling.
+Stop the dispatcher and wait for it to exit before starting a replacement with circuits and fair scheduling.
 
 ```sh
+webhook_compose stop dispatcher
 CIRCUIT_BREAKER_ENABLED=true CIRCUIT_BREAKER_FAILURE_THRESHOLD=3 \
 CIRCUIT_BREAKER_COOLDOWN_SECONDS=2 SCHEDULING_POLICY=fair webhook_compose up -d dispatcher
 ```
@@ -187,7 +188,7 @@ See [individual trials, median/range and stage rates](experiments/results/benchm
 
 ## Design limitations
 
-- Only the dispatcher holding the session advisory lock may change existing queue rows. Wait for the old process to exit before restarting. Keep administrative writes and locking reads offline. There is no distributed scheduler coordination or guaranteed delivery ordering.
+- Only the dispatcher holding the session advisory lock may change existing queue rows. Wait for the old process to exit even after session loss. The lock can be released while workers are still running, and shutdown cannot retract HTTP requests in transit. A replacement can process other ready work while inherited leases expire. Keep administrative writes and locking reads offline. There is no distributed scheduler coordination or guaranteed delivery ordering.
 - PostgreSQL serves as storage and queue; serialized admission and SQL scheduling are deliberate simplicity trade-offs.
 - Retries and delivery deadlines are finite. Claims can be consumed before a request is sent. Recovery can produce duplicate HTTP requests.
 - Receiver deduplication prevents duplicate **local committed effects** for retained identities; it is not universal end-to-end exactly-once delivery.

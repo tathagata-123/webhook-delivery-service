@@ -41,7 +41,7 @@ Benchmark p99 has 1,000 healthy completions **per arm and trial**; quick p99 has
 - **Observed request amplification:** verified receiver arrivals divided by distinct accepted cohort deliveries. **Claim amplification:** committed claims divided by that cohort count.
 - **Percentiles:** nearest rank, `sorted(values)[ceil(p*n)-1]`. Summaries retain individual trials and paired median/range; there is no averaging of p99 into a stronger statistical guarantee.
 - **Backlog and oldest due age:** sampled about every 100 ms. Due age considers ready, due, unexpired rows within claim budget, including rows temporarily excluded by physical caps or circuits. It is not remote receiver latency.
-- **Worker occupancy:** dispatcher future-map events, including expired-but-running calls. This is distinct from SQL leased counts. The JSON samples contain both.
+- **Worker occupancy** counts local futures until the scheduler processes them, including calls whose leases expired. Samples also include SQL leased counts. New scheduling and circuit trial JSON files retain cohort `pending_events` with monotonic add/remove times, endpoint, tenant, delivery and claim number. Compare these times to circuit transitions within the same dispatcher process.
 
 Circuit JSON records the database release time (`outage_at`), the dispatcher timestamp just before it starts scheduling (`trigger_at`), their difference (`trigger_lag_s`) and the exclusive service restoration cutoff (`recovered_at`). Each verified cohort arrival records `decided_at` and `simulated_status`. A 503 decided during the outage still counts if its headers arrive after restoration. Recovery latency runs from the cutoff to the first observed successful Alpha response.
 

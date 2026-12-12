@@ -27,15 +27,14 @@ class CircuitBreaker:
         self.circuits: dict[UUID, Circuit] = {}  # Absent endpoints are CLOSED.
 
     def blocked_endpoints(self, in_flight):
+        """Cooldown and drain only permit selection. A real submission starts the probe."""
         now = self.clock()
-        blocked = set()
-        for endpoint, circuit in self.circuits.items():
-            if circuit.state == 'HALF_OPEN':
-                blocked.add(endpoint)
-            elif circuit.state == 'OPEN':
-                if now < circuit.cooldown_until or in_flight.get(endpoint, 0) > 0:
-                    blocked.add(endpoint)
-        return blocked  # Expiry alone never changes state or starts a probe.
+        return {
+            endpoint for endpoint, circuit in self.circuits.items()
+            if circuit.state == 'HALF_OPEN' or (
+                circuit.state == 'OPEN' and (now < circuit.cooldown_until or in_flight.get(endpoint, 0) > 0)
+            )
+        }
 
     def submitted(self, endpoint):
         """Called after successful submission, following the eligibility check."""
@@ -69,8 +68,9 @@ class CircuitBreaker:
             self._transition(endpoint, circuit, 'OPEN', 'circuit_reopened', reason)
 
     def _transition(self, endpoint, circuit, state, event, reason):
+        now = self.clock()
         previous = circuit.state
         circuit.state = state
-        circuit.cooldown_until = self.clock() + self.cooldown if state == 'OPEN' else 0
-        emit(event, endpoint_id=endpoint, previous_state=previous, new_state=state,
+        circuit.cooldown_until = now + self.cooldown if state == 'OPEN' else 0
+        emit(event, endpoint_id=endpoint, monotonic_s=now, previous_state=previous, new_state=state,
              reason=reason, failure_count=circuit.failures)
