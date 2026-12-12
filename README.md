@@ -30,7 +30,7 @@ flowchart LR
 
 Endpoint creation and publication contend on one PostgreSQL row. This keeps routing and quota decisions consistent across tenants at the cost of serializing writes. A duplicate returns the original receipt before quota checks. No match gives 422. Tenant limits give 429, global backlog or saturation 503.
 
-A dedicated session holds the scheduler advisory lock. FIFO and fair selection both skip blocked destinations and active delivery IDs. Only the scheduler updates existing queue rows. Synchronous HTTPX workers perform one send per attempt outside SQL transactions. Expiry can return a delivery to the queue or mark it dead. A pending future still occupies a slot and blocks another local attempt for that ID until removal.
+A dedicated session holds the scheduler advisory lock. FIFO and fair selection both skip blocked destinations and active delivery IDs. Only the scheduler updates existing queue rows. Synchronous HTTPX workers perform at most one send per attempt outside SQL transactions. Expiry can return a delivery to the queue or mark it dead. A pending future still occupies a slot and blocks another local attempt for that ID until removal.
 
 The receiver checks the HMAC over the path, identities, timestamp and original bytes. It records verified arrivals separately, then commits the unique inbox key and business mutation together. Losing a reply can produce two arrivals and one local effect. See [transaction and failure cases](DESIGN.md).
 

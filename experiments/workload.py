@@ -3,13 +3,11 @@ import hashlib
 import json
 import os
 import random
-import signal
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
-from threading import Event
 
-from app.dispatcher import Dispatcher, open_scheduler
+from app.dispatcher import Dispatcher, ShutdownFlag, open_scheduler
 from app.metrics import emit
 from app.settings import load_settings, load_signing_keys
 from app.worker import make_client, send_once
@@ -67,9 +65,7 @@ def offers(lab, schedule):
 def dispatcher():
     settings = load_settings()
     signing_keys = load_signing_keys()
-    stop = Event()
-    for signum in (signal.SIGTERM, signal.SIGINT):
-        signal.signal(signum, lambda *_: stop.set())
+    stop = ShutdownFlag()
     with open_scheduler(settings) as conn, make_client(settings.workers) as client:
         with ThreadPoolExecutor(max_workers=settings.workers) as executor:
             def send(claim):
@@ -85,10 +81,12 @@ def dispatcher():
             # Preloaded trials release an already initialized dispatcher at a common point.
             release = Path(os.environ['EXPERIMENT_RELEASE'])
             end = time.monotonic() + 300
-            while not release.exists() and not stop.is_set():
+            while not release.exists():
+                if stop.is_set():
+                    return
                 if time.monotonic() >= end:
                     raise TimeoutError('Dispatcher release missing')
-                stop.wait(0.01)
+                time.sleep(0.01)
             triggered = conn.execute('SELECT clock_timestamp() AS t').fetchone()['t']
             emit('dispatcher_released', triggered_at=triggered.isoformat())
             d.run()

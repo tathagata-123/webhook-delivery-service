@@ -1,3 +1,6 @@
+import os
+import subprocess
+import sys
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -14,6 +17,27 @@ from app.circuit_breaker import Circuit
 from app.dispatcher import Dispatcher, SchedulerError, open_scheduler
 from app.policy import INCONCLUSIVE, TRANSIENT, Outcome, http_outcome
 from tests.helpers import Clock, HeldExecutor, accept, counts, create, delivery, expire, send
+
+
+def test_sigterm_during_idle_poll(service):
+    # Deliver SIGTERM inside Event.wait's non-reentrant condition, with a watchdog.
+    child = """
+import signal
+from threading import Event
+from types import SimpleNamespace
+from app import dispatcher
+
+idle = Event()
+idle._cond.wait = lambda timeout: signal.raise_signal(signal.SIGTERM)
+dispatcher.Event = lambda: idle
+dispatcher.time = SimpleNamespace(sleep=idle.wait)
+dispatcher.load_signing_keys = lambda: {}
+dispatcher.main()
+"""
+    subprocess.run([sys.executable, '-c', child], check=True, timeout=5,
+                   env=dict(os.environ, DATABASE_URL=service.settings.database_url))
+    with open_scheduler(service.settings):
+        pass  # The child released the advisory lock.
 
 
 @contextmanager

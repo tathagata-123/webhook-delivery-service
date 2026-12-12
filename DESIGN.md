@@ -30,7 +30,9 @@ The sender commits work in PostgreSQL. The scheduler owns existing queue rows an
 
 A missed conditional update leaves history unchanged. A missing attempt insert or closure rolls back the delivery change. Terminal states are final. The claim count only increases, so an old completion cannot settle a reclaimed delivery.
 
-**Commit before HTTP.** The claim escapes to the thread pool only after successful commit. A crash before submission can consume a claim without making a call. An uncertain commit stops scheduling without submitting that claim. Submission failure stops new claims, drains pending workers and leaves the orphaned lease for recovery. SIGTERM requests a drain on a healthy session. A fatal database error stops further writes and health decisions. The process observes outstanding futures without reconnecting.
+**Commit before HTTP.** The claim escapes to the thread pool only after successful commit. A crash before submission can consume a claim without making a call. An uncertain commit stops scheduling without submitting that claim. The pool can queue a task before `submit` raises. Each worker waits until the scheduler registers its future and any circuit probe. On failure the scheduler cancels that permission to send, stops new claims, drains pending workers and leaves the lease for recovery.
+
+SIGTERM and SIGINT only set a main-thread flag. The scheduler checks it between bounded waits and drains registered work on a healthy session. A fatal database error stops further writes and health decisions. The process observes outstanding futures without reconnecting.
 
 Wait for process and worker exit before starting a replacement. Losing the session can release the lock earlier. A replacement may process unrelated work while inherited leases expire. It cannot cancel requests already sent. The [campaign notes](experiments/README.md) include an observed dispatcher shutdown timeout.
 

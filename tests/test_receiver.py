@@ -1,8 +1,9 @@
 import socket
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from threading import Barrier, Thread
+from threading import Barrier, Event, Thread
 from time import monotonic, sleep, time
+from unittest.mock import patch
 from uuid import uuid4
 
 import httpx
@@ -12,6 +13,8 @@ import uvicorn
 from fastapi.testclient import TestClient
 from psycopg.rows import dict_row
 
+from app.circuit_breaker import Circuit
+from app.dispatcher import Dispatcher, SchedulerError, open_scheduler
 from app.queue_store import claim_one, settle
 from app.signing import signed_headers
 from app.worker import make_client, send_once
@@ -68,6 +71,31 @@ def observed(receiver):
         (SELECT count(*) FROM inbox) AS inbox,
         (SELECT COALESCE(sum(effects), 0) FROM business) AS effects,
         (SELECT COALESCE(sum(requests), 0) FROM arrivals) AS arrivals''').fetchone()
+
+
+def test_rejected_probe_cannot_send_after_enqueue(service, receiver):
+    first = accept(service, tenant='beta')
+    release = Event()
+
+    def send(claim):
+        assert release.wait(5)
+        return send_once(receiver.client, claim, receiver.keys)
+
+    settings = replace(service.settings, workers=2, circuit_breaker_enabled=True)
+    with open_scheduler(settings) as conn, ThreadPoolExecutor(2) as pool:
+        dispatcher = Dispatcher(conn, settings, pool, send, Event())
+        dispatcher.step()  # Keep the first worker busy so submit tries to start a second.
+        probe = accept(service)
+        endpoint = delivery(service, probe)['endpoint_id']
+        circuit = dispatcher.circuit_breaker.circuits[endpoint] = Circuit('OPEN', 5)
+        with patch.object(Thread, 'start', side_effect=RuntimeError("can't start new thread")):
+            dispatcher.step()
+        release.set()
+        with pytest.raises(SchedulerError, match='Submission failed'):
+            dispatcher.run()
+    assert not dispatcher.pending and circuit.state == 'OPEN'
+    assert delivery(service, first)['state'] == 'succeeded' and delivery(service, probe)['state'] == 'leased'
+    assert observed(receiver) == {'inbox': 1, 'effects': 1, 'arrivals': 1}
 
 
 def test_concurrent_duplicates_one_committed_effect(receiver):

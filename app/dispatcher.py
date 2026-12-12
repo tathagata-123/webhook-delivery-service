@@ -4,8 +4,7 @@ import random
 import signal
 import time
 from collections import Counter
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from threading import Event
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from uuid import UUID
 
 import psycopg
@@ -24,6 +23,21 @@ log = logging.getLogger(__name__)
 
 class SchedulerError(RuntimeError):
     """Safe to report at process exit. Never include exception messages or request data."""
+
+
+class ShutdownFlag:
+    """Only the main thread reads or writes this flag, even during a signal."""
+    def __init__(self):
+        self.requested = False
+        for signum in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(signum, self.set)
+
+    def set(self, *_):
+        # Event.set() could deadlock if the signal interrupted Event.wait().
+        self.requested = True
+
+    def is_set(self):
+        return self.requested
 
 
 def open_scheduler(settings):
@@ -115,6 +129,26 @@ class Dispatcher:
             del self.pending[future]
             self._trace('remove', claim)
 
+    def _submit(self, claim):
+        # The pool can enqueue work and then raise while starting a thread.
+        registered = Future()
+
+        def send_when_registered(claim):
+            registered.result()
+            return self.send(claim)
+
+        try:
+            future = self.executor.submit(send_when_registered, claim)
+            self.pending[future] = claim
+            self.peak = max(self.peak, len(self.pending))
+            self._trace('add', claim)
+            if self.circuit_breaker:
+                self.circuit_breaker.submitted(claim.endpoint_id)
+        except BaseException:
+            registered.cancel()
+            raise
+        registered.set_result(None)
+
     def step(self):
         for future in list(self.pending):
             if future.done():
@@ -127,18 +161,13 @@ class Dispatcher:
             if claim is None or self.stop.is_set():
                 break
             try:
-                future = self.executor.submit(self.send, claim)
+                self._submit(claim)
             except Exception as exc:
                 self.submit_error = SchedulerError(
                     f'Submission failed delivery={claim.id} claim_number={claim.claim_number} '
                     f'exception={type(exc).__name__}. Restart to recover the lease.')
                 self.stop.set()
                 break
-            self.pending[future] = claim
-            self.peak = max(self.peak, len(self.pending))
-            self._trace('add', claim)
-            if self.circuit_breaker:
-                self.circuit_breaker.submitted(claim.endpoint_id)
 
     def run(self):
         try:
@@ -146,8 +175,8 @@ class Dispatcher:
                 self.step()
                 if self.pending:
                     wait(self.pending, timeout=self.settings.poll_interval, return_when=FIRST_COMPLETED)
-                else:
-                    self.stop.wait(self.settings.poll_interval)
+                elif not self.stop.is_set():
+                    time.sleep(self.settings.poll_interval)
             if self.submit_error:
                 raise self.submit_error
         finally:
@@ -159,9 +188,7 @@ class Dispatcher:
 def main():
     logging.basicConfig(level=logging.INFO, format='%(levelname)s %(message)s')
     logging.getLogger('httpx').setLevel(logging.WARNING)
-    stop = Event()
-    for signum in (signal.SIGTERM, signal.SIGINT):
-        signal.signal(signum, lambda *_: stop.set())
+    stop = ShutdownFlag()
     try:
         settings = load_settings()
         signing_keys = load_signing_keys()
