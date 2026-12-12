@@ -1,10 +1,10 @@
 # Reproducing the six evaluations
 
-Run **`phase09-XOefOlkH`** measured clean revision `aafde80e8f2d4ebc0af7f85cc37039a3bbebb2b3`, tree `bb97579ee3145f23b9a7fb14b9087436509cb1dc`. The [project overview](../README.md) reports local outcomes. The evidence directory is external to Git. Filenames here are relative to that campaign.
+Campaign **`revalidation-ba0809e-GgBL4TqF`** measured clean revision `ba0809e5e12a6d1594095047c81ea758ebc06b42`, tree `4ee13c4b753033a064ef5ec301d1bd4a4d28b75f`. The [project overview](../README.md) summarizes the results. All five policy comparisons used this corrected source in both arms.
 
 ## Run from the repository root
 
-Use host Python 3.9+ and a local Docker Compose v2+ engine. For the exact revision use a clean checkout at the measured SHA. No installed database or existing fixture is needed. Create a fresh, Docker-shareable output root. Keep the printed path. Never reuse an output folder.
+Use host Python 3.9+ and a local Docker Compose v2+ engine. For the exact revision use a clean checkout at the measured SHA. No installed database or existing fixture is needed. Create a fresh, Docker-shareable output root. Keep the printed path. Never reuse an output folder. The quick command is optional and checks functionality only. The benchmark command reproduces the formal campaign.
 
 ```sh
 ROOT=$(mktemp -d /tmp/webhook-evaluation-XXXXXXXX)
@@ -29,12 +29,13 @@ python3 experiments/run.py --experiment circuits --mode benchmark --trials 3 --s
 
 ## Campaign record
 
-- **`quick/`** exercised all groups. One pair per comparison is a functional check only.
-- **`benchmark/`** stopped in `Lab.stop` after the first free overload arm. Its 626 deliveries had succeeded and the last pending count was zero, but the dispatcher exceeded the 12-second shutdown wait. There is no final dispatcher completion record or bounded partner. The cause remains unknown. See `benchmark.log`, `benchmark/overload-0-free.failure.json` and `benchmark/overload-0-free.raw.json.gz`. The entire attempt is excluded from the reported comparisons.
-- **`benchmark-repeat/`** used the same clean source, parameters and full workloads in a fresh project. The only command change was `--output "$ROOT/benchmark-repeat"`. It completed all six groups and 15 matched pairs.
-- See `execute.log`, `repeat.log`, `startup.log`, `config/`, `measured-files.json` and `raw.sha256`. Verify from the evidence root with `shasum -a 256 -c raw.sha256`. Its SHA-256 is `b25d09e9a31a5d76aaa2c971fd8c43866f2f08b892b47ee9ebbcb571b83cd31d`. The external `recompute.py` independently joined raw records, reconstructed schedules and verified the metrics and differences without importing the runner.
+The single **`benchmark/`** invocation completed in 286 seconds with all six groups, 39 focused test cases, 37 lab traces and 15 matched pairs. The five comparisons were FIFO versus fair, free versus bounded backlog, tenant cap, endpoint cap and circuit breaker. All pairs qualified. Ingestion, crash scenarios, the bucket check and calibrations are separate observations. No quick, partial or historical run contributed data.
 
-Docker Desktop on Apple M4 with 10 logical CPUs and 16 GiB host RAM. Lab limits were 4 CPUs and 2 GiB, PostgreSQL 2 CPUs and 1 GiB. See `limits-repeat.log` and `host.json` in the run directory. Python 3.12.12, [pinned dependencies](../requirements.txt), PostgreSQL 17.7, fsync, synchronous commit, full-page writes and checksums enabled. No warm-up. Readiness precedes release. Every receiver starts empty.
+The external evidence directory is `webhook-delivery-service-six.evidence/revalidation-ba0809e-GgBL4TqF/`, alongside the worktree. From there, verify all 84 original output files with `shasum -a 256 -c raw.sha256`. The manifest SHA-256 is `5de95ee8611b1d457332987e6214e7acd88dfa5d10b550e3c6b3f57a1ad6efa7`. See `commands.md`, `benchmark.log`, `benchmark/host.json` and `source.sha256` for provenance. The [historical audit](AUDIT.md) covers earlier campaigns and the excluded shutdown timeout.
+
+Independent Python checks used only the standard library. They reconstructed payloads and offer schedules, checked actual release order, joined receipts to attempts and receiver records, and replayed pending futures and breaker transitions. Recalculation matched all 1,830 case fields, 259 aggregate differences and the rendered summary. See `reconcile.log`, `recompute.log`, `alignment.log`, `intake.log`, `scheduler.json` and the unrounded `formal.json`.
+
+Docker Desktop on Apple M4 with 10 logical CPUs and 16 GiB host RAM. Lab limits were 4 CPUs and 2 GiB, PostgreSQL 2 CPUs and 1 GiB. See `limits.log` and `environment.log`. Python 3.12.12, [pinned dependencies](../requirements.txt), PostgreSQL 17.7, fsync, synchronous commit, full-page writes and checksums enabled. No warm-up. Readiness precedes release. Each of the 37 labs used a distinct pair of initially empty databases.
 
 [Workload generation](workload.py) uses 256-byte typed JSON, one destination per event in the lab, seeded payloads and retry jitter. Quick preloads 48 slow then 16 healthy events. Benchmark preloads 240 then 80. Each pair uses the same seed in both arms, starting at 20261202 and adding the trial index. The three orders are baseline first, comparison first, baseline first. UUIDs, calibration rates, OS timing, preload duration and completion order can vary.
 
@@ -42,7 +43,7 @@ Lab defaults are FIFO, eight workers, both concurrency caps eight, circuits disa
 
 ## Six questions and their evidence
 
-Bare trial filenames below refer to `benchmark-repeat/`. Trial indices run from 0 to 2. Braces list the arm names to substitute, for example `scheduling-1-fair.raw.json.gz`.
+Bare trial filenames below refer to `benchmark/`. Trial indices run from 0 to 2. Braces list the arm names to substitute, for example `scheduling-1-fair.raw.json.gz`.
 
 ### 1. Does one key admit a complete fan-out?
 
@@ -72,51 +73,63 @@ With FIFO and the same 60/5 ms delays, reduce one cap from eight to two. `tenant
 
 ## Reconciled results
 
-These figures use **only `benchmark-repeat/`**. The 37 raw lab files contain 11,199 logical deliveries including calibration and fault cases. There were 11,198 successes, one intentional dead delivery and no censored cases. There were 11,761 claims, 11,761 call starts, 11,760 worker results and 11,761 verified arrivals. The killed worker returned no result. The receiver committed 11,199 inbox keys and 11,199 effects. These inventory counts are not a pooled performance estimate.
+Across all 37 lab traces, including calibration and fault cases, the generator sent all 11,606 offers. Publishers received 11,094 HTTP 202s including one duplicate, 469 HTTP 429s and 43 HTTP 503s. The receiver-side outage 503s below count a different request stream.
 
-The duplicate race returned 202/202 for matching bytes and 202/409 for differing bytes. Each admitted one event, two destinations and one debit. Both injected failures left zero rows and unchanged balances. In the crash case, delivery `b7d03174-f441-420f-8f3a-01a04bb6fdb4` reached the post-commit gate under claim 1. The dispatcher exited with −9 before gate release. Claim 2 started 0.033843 s after lease expiry and succeeded 1.262507 s after the restart release. Two verified arrivals, one inbox key, one effect. The lost-reply and exhausted-budget calls timed out after 5.012 and 5.010 s respectively. Only the former retried.
+Of 11,093 logical deliveries, 11,092 succeeded and the deliberate one-claim case ended dead. None were censored or unclaimed. There were 11,647 claims, 11,647 outbound calls, 11,646 worker results and 11,647 verified arrivals. The worker killed in the crash case returned no result. The receiver committed 11,093 inbox keys and 11,093 effects. These totals describe the inventory. Performance comparisons use individual arms.
 
-Each row gives the median of three trial values per arm. The final column summarizes **within-pair** differences, so it can differ from subtraction of the displayed medians. Time is in seconds, rates in successes/s and occupancy in slot-seconds. See `pairs.json` for both arms and `benchmark-repeat-recomputed.json` at the campaign root for first selections, additional rates, slot integrals and per-pair percentages.
+The duplicate race returned 202/202 for matching bytes and 202/409 for differing bytes. Each admitted one event, two destinations and one debit. Both injected failures left zero rows and unchanged balances. In the crash case, delivery `42f7d428-6b1b-4853-945c-d569dfc48c49` reached the post-commit gate under claim 1. The dispatcher exited with −9 before gate release. Claim 2 started 0.030787 s after lease expiry and succeeded 1.653779 s after the restart release. Two verified arrivals produced one inbox key and one effect. The sender timed out after 5.004 s in each delayed-reply case. Only the case with remaining budget retried.
+
+Each row shows the median of three trial values per arm. The final column summarizes **within-pair** differences, which can differ from subtraction of the displayed medians. Times are seconds and rates are successes/s. Values are rounded once after aggregation. See `pairs.json` for individual arms and `formal.json` at the campaign root for additional rates, slot integrals and per-pair percentages.
 
 | Comparison and metric | Baseline | Comparison | Median difference [min, max] |
 |---|---:|---:|---:|
-| FIFO → fair, Alpha first claim from release | 0.0087 | 0.0139 | −0.0004 [−0.0021, +0.0113] |
-| Beta first claim from release | 2.102 | 0.011 | −2.094 [−2.097, −2.046] |
-| Alpha p95 first-claim wait from release | 1.976 | 1.997 | −0.006 [−0.025, +0.086] |
-| Beta p95 first-claim wait from release | 2.291 | 0.720 | −1.571 [−1.584, −1.503] |
-| Alpha success p95 from acceptance | 3.002 | 3.018 | +0.046 [−0.040, +0.055] |
-| Beta success p95 from acceptance | 3.048 | 1.496 | −1.543 [−1.611, −1.533] |
-| Scheduling throughput | 138.58 | 147.78 | +7.85 [+5.61, +9.85] |
-| Free → bounded, sampled peak | 193 | 18 | −175 [−194, −166] |
-| Accepted offers | 637 | 456 | −181 [−193, −177] |
-| Final drain | 1.551 | 0.087 | −1.471 [−1.866, −1.346] |
-| Overload throughput | 47.18 | 37.90 | −9.28 [−9.44, −8.57] |
-| Tenant cap 8 → 2, Beta success p95 | 2.989 | 1.149 | −1.839 [−1.859, −1.786] |
-| Tenant cap busy slots | 16.89 | 18.50 | +1.58 [+1.32, +1.76] |
-| Tenant cap idle slots | 1.35 | 56.18 | +54.98 [+53.91, +55.04] |
-| Tenant cap throughput | 140.35 | 34.29 | −105.50 [−108.90, −105.19] |
-| Endpoint cap 8 → 2, Alpha fast success p95 | 2.997 | 1.149 | −1.848 [−1.882, −1.827] |
-| Endpoint cap busy slots | 17.01 | 18.32 | +1.24 [+1.10, +1.38] |
-| Endpoint cap idle slots | 1.31 | 55.65 | +54.24 [+53.66, +54.39] |
-| Endpoint cap throughput | 139.83 | 34.61 | −104.79 [−105.70, −103.85] |
-| Breaker off → on, verified outage 503s | 176 | 13 | −163 [−165, −158] |
-| Failed arrivals per logical Alpha delivery | 0.733 | 0.054 | −0.679 [−0.688, −0.658] |
-| Beta success p95 | 4.425 | 1.028 | −3.397 [−3.406, −3.396] |
-| Alpha success p95 | 7.159 | 8.221 | +1.062 [+0.624, +1.249] |
-| Detection after cutoff | 0.163 | 1.016 | +0.858 [+0.814, +0.891] |
-| Circuit throughput | 51.06 | 45.23 | −5.45 [−5.96, −5.41] |
+| FIFO → fair, Alpha first claim from release | 0.0133 | 0.0037 | −0.0098 [−0.0102, −0.0053] |
+| Beta first claim from release | 2.074 | 0.002 | −2.072 [−2.113, −2.048] |
+| Alpha p95 first-claim wait from release | 1.944 | 1.916 | +0.004 [−0.061, +0.007] |
+| Beta p95 first-claim wait from release | 2.187 | 0.655 | −1.533 [−1.558, −1.482] |
+| Alpha success p95 from acceptance | 2.466 | 2.438 | +0.012 [−0.076, +0.019] |
+| Beta success p95 from acceptance | 2.562 | 1.032 | −1.530 [−1.578, −1.468] |
+| Scheduling throughput | 145.55 | 152.78 | +6.26 [+2.92, +9.40] |
+| Free → bounded, sampled peak | 181 | 18 | −163 [−168, −162] |
+| Accepted offers | 624 | 453 | −171 [−171, −169] |
+| Last offer start to final future removal or expiry | 1.348 | 0.086 | −1.261 [−1.370, −1.162] |
+| Overload throughput | 46.57 | 37.61 | −9.20 [−9.64, −8.91] |
+| Tenant cap 8 → 2, Beta success p95 | 2.563 | 0.702 | −1.860 [−1.906, −1.853] |
+| Tenant cap busy slot-seconds | 16.52 | 17.81 | +1.30 [+1.29, +1.34] |
+| Tenant cap idle slot-seconds | 1.19 | 54.75 | +53.64 [+53.50, +53.68] |
+| Tenant cap throughput | 144.67 | 35.29 | −109.35 [−110.25, −108.89] |
+| Endpoint cap 8 → 2, Alpha fast success p95 | 2.542 | 0.692 | −1.850 [−1.860, −1.846] |
+| Endpoint cap busy slot-seconds | 16.47 | 17.87 | +1.38 [+1.27, +1.40] |
+| Endpoint cap idle slot-seconds | 1.01 | 54.78 | +53.71 [+53.62, +54.05] |
+| Endpoint cap throughput | 146.91 | 35.23 | −111.78 [−112.03, −108.84] |
+| Breaker off → on, verified outage 503s | 176 | 10 | −166 [−166, −156] |
+| Failed arrivals per logical Alpha delivery | 0.733 | 0.042 | −0.692 [−0.692, −0.650] |
+| Beta success p95 | 4.041 | 0.601 | −3.450 [−3.460, −3.440] |
+| Alpha success p95 | 6.671 | 7.530 | +0.859 [+0.727, +1.002] |
+| Detection after cutoff | 0.193 | 1.005 | +0.808 [+0.799, +0.900] |
+| Circuit throughput | 51.08 | 44.31 | −6.77 [−7.71, −5.69] |
 
-**Scheduling and caps.** All 320 deliveries succeeded per arm. Beta’s paired latency reduction under fair selection had median 50.8% and range 50.3–52.2%. Alpha’s change varied in sign. The common-window Alpha and Beta rates went from 103.94 and 34.65 to 110.84 and 36.94 respectively. Under either cap comparison only four of eight workers were ever occupied simultaneously in the capped arms. Once healthy work finished, the slow backlog could use only two. With the endpoint cap the slow sibling’s median p95 rose from 2.93 to 9.66 s.
+**Scheduling and caps.** All 320 deliveries succeeded in each arm. Beta’s paired p95 reduction with fair selection had a median of 59.7% and a range of 58.7–60.7%. Alpha’s change varied in sign. Common-window Alpha and Beta rates went from 109.16 and 36.39 to 114.59 and 38.20 successes/s respectively. Both cap comparisons peaked at four of eight workers in the capped arms. Once healthy work finished, only two workers could serve the slow backlog. The endpoint cap raised the slow sibling’s median p95 from 2.45 to 9.07 s.
 
-**Overload.** Calibrations yielded 55.97, 53.16 and 52.61/s. Both arms sent every offer. Free accepted all. Bounded rejected only during the middle stage. All accepted deliveries succeeded. Both arms peaked at four workers. Median busy time changed from 43.19 to 30.64 slot-seconds and idle time from 10.82 to 17.52. No free arm returned to its pre-overload peak of two through the last offer, so a paired recovery gain is undefined. The bucket probe observed 1.060482 s of refill and no duplicate debit.
+**Overload.** Calibrations yielded 51.45, 52.03 and 52.11 successes/s. The free arm had nonbinding limits and accepted every offer. The bounded arms refused a median 171 offers. All refusals occurred during the middle stage except one global 503 on the first offer of the final stage in trial 1. All accepted deliveries succeeded. Both arms peaked at four workers. Median busy time changed from 42.10 to 30.56 slot-seconds and idle time from 11.06 to 17.63. In all three free arms, the sampled backlog failed to return to two or fewer outstanding deliveries and stay there through the last offer. A paired recovery gain is undefined. The bucket check observed 1.061583 s of refill and no duplicate debit.
 
 | Trial | Offered per arm | Bounded accepted | Tenant 429 | Global 503 | Sampled peak free → bounded | Bounded recovery |
 |---|---:|---:|---:|---:|---:|---:|
-| 0 | 669 | 476 | 164 | 29 | 212 → 18 | 0.465 s |
-| 1 | 637 | 456 | 165 | 16 | 193 → 18 | 0.377 s |
-| 2 | 630 | 453 | 161 | 16 | 184 → 18 | 0.418 s |
+| 0 | 615 | 446 | 157 | 12 | 180 → 18 | 0.467 s |
+| 1 | 624 | 453 | 155 | 16 | 181 → 18 | 0.500 s |
+| 2 | 624 | 453 | 156 | 15 | 186 → 18 | 0.576 s |
 
-**Circuits.** Each arm completed 240 Alpha and 80 Beta deliveries. Distinct Alpha IDs hit were 176 → 11, 171 → 13 and 176 → 13. Each hit ID had one outage failure here. The reduction in verified failures per logical Alpha delivery was 92.6% by median paired ratio (92.4–93.8%). The dispatcher started 6.2–14.0 ms after SQL release. Median measured call durations by arm were 104–106 ms for Alpha and 8–9 ms for Beta, including HTTP and receiver processing. Each enabled arm ignored 5–7 older settlements while OPEN and issued three sequential probes, one after each cooldown and drain. The third closed the circuit in 115–121 ms. This spared healthy traffic while delaying recovery detection and lowering whole-window throughput. Three pairs describe this local workload only.
+Sample starts were at least 50 ms apart. Arm medians ranged from 74.0 to 76.9 ms, with a maximum gap of 112.9 ms. Sampled peaks are lower bounds. From the last actual publisher start, median time to the final future removal or expiry was **1.348 → 0.086 s**. To the later `dispatcher_done` marker it was **1.374 → 0.128 s**. Neither measures child process exit.
+
+**Circuits.** Each arm completed 240 Alpha and 80 Beta deliveries. Distinct Alpha IDs hit were 176 → 10, 176 → 10 and 168 → 12. Each hit ID had one outage failure. The median paired reduction in verified failures per logical Alpha delivery was 94.3% (92.9–94.3%). The dispatcher observed release 9.6–14.6 ms after the SQL timestamp. Median call times by arm were 104–107 ms for Alpha and 7 ms for Beta, including HTTP and receiver processing. Each enabled arm ignored 4–6 older settlements while OPEN. After cooldown and drain it issued one probe at a time, returning 503, 503 and 204. The last probe closed the circuit in 115–121 ms. The breaker reduced failed traffic and Beta latency while delaying recovery detection and lowering throughput.
+
+## Scheduler verification
+
+All 37 final dispatcher stops completed within the existing 12-second wait. Each trace ended with `dispatcher_done` at zero pending and a separate `stopped` timestamp after the child exited. The intentional SIGKILL preceded a successful restart. All 11,647 calls followed future registration, including all nine probes after the transition to HALF_OPEN. Scheduler replay also confirmed 5,952 oldest eligible selections in the preloaded scheduling, cap and calibration cases.
+
+A separate live project replayed both Phase 10 faults on a verified export of the measured commit. The test sent SIGTERM before and during a staged wait lock, then tested the scheduler’s native sleep. Each child exited with code 0 and a new session acquired the advisory lock. The submission test forced a real executor’s second thread to fail at startup after enqueue. The accepted worker returned 204. The rejected probe had zero verified arrivals, inbox rows or effects. Its circuit stayed OPEN and its first claim remained leased for recovery. See `regression/livecheck.log`.
+
+The isolated suite passed 131 tests. Additional injections covered signals during drain and before lab release, failed registrations and successful probe ordering. See `regression/smoke.log`, `regression/scheduler/` and `regression/run-extra.log`. These cases exercise specific interleavings. Shutdown can still wait for the poll interval and in-flight HTTP. Three local trial pairs per policy cannot establish production throughput or isolate a speed change caused by the fixes.
 
 ## Reading raw data
 
@@ -129,9 +142,9 @@ Each completed lab case has a compressed `.raw.json.gz` observation written befo
 | `receiver`, `arrivals`, `inbox`, `business` | Join by endpoint and delivery ID. Verified decisions count requests including duplicates and outage failures. No claim number crosses the wire. Successful inbox insertion contributes one committed effect, reconciled by endpoint from an empty database. |
 | `n`, `success`, `dead`, `censored`, `unclaimed` | Logical deliveries by cohort. Ready and leased at cutoff are censored. Unclaimed counts can overlap other states. P95 uses sorted rank `ceil(0.95 × n)` within one arm and cohort, with only successful deliveries for completion latencies. |
 | `wait_p95`, `release_wait_p95`, `latency_p95`, `completion_p95` | Time to first claim from acceptance or release respectively, then time to successful terminal write from acceptance or release. Acceptance includes preload waiting. Release measures scheduling after readiness. |
-| `measurement_s`, `throughput` | Successful deliveries divided by the common window from SQL release or live start through the last terminal write across both tenants, including drain. Incomplete windows have no throughput. |
+| `measurement_s`, `throughput` | Divide successful deliveries by the common window from SQL release to the last terminal write across all cohorts. This includes work finished after the last offer. Incomplete windows have no throughput. |
 | `slot_window_s`, `*.slot_s`, `idle_slot_s` | Integrate pending futures from monotonic `start_mono` to last removal or expiry. Truncate killed work at `exit_mono`. Sum endpoint busy time once. Idle time equals workers times window minus busy time. Queue leases can differ from occupied slots. |
-| `samples`, `peak_backlog`, `recovery_s`, `drain_s` | Samples roughly every 50 ms count ready plus leased, globally and per tenant. Peaks are lower bounds. Recovery starts at overload end and requires staying at or below that arm's pre-overload maximum through the last offer. Missing means unobserved. Drain runs from last actual publisher start to scheduler completion. |
+| `samples`, `peak_backlog`, `recovery_s`, `drain_s` | Samples count ready plus leased, globally and per tenant. Sample starts are at least 50 ms apart. Peaks are lower bounds. Recovery starts at overload end and ends at the first sample from which backlog stays at or below the arm’s pre-overload peak through the last offer. Missing means unobserved. `drain_s` is the nonnegative interval from the last actual publisher start to the last future removal or expiry, whichever is later. It excludes the later completion marker and process teardown. |
 | `outage_503`, `distinct_hit`, `amplification` | Verified Alpha failures in the SQL interval, unique delivery IDs among them, and failures divided by **all** logical Alpha deliveries, including those suppressed throughout the outage. |
 | `release_lag_s`, `detection_s`, `probe_closure_s` | Database time from release to dispatcher trigger, then separately from outage cutoff to first successful post-cutoff Alpha settlement with committed history. Attempt `finished_at` is a pre-commit proxy. Probe duration uses monotonic HALF_OPEN to CLOSED transitions. |
 

@@ -34,7 +34,7 @@ A missed conditional update leaves history unchanged. A missing attempt insert o
 
 SIGTERM and SIGINT only set a main-thread flag. The scheduler checks it between bounded waits and drains registered work on a healthy session. A fatal database error stops further writes and health decisions. The process observes outstanding futures without reconnecting.
 
-Wait for process and worker exit before starting a replacement. Losing the session can release the lock earlier. A replacement may process unrelated work while inherited leases expire. It cannot cancel requests already sent. The [campaign notes](experiments/README.md) include an observed dispatcher shutdown timeout.
+Wait for process and worker exit before starting a replacement. Losing the session can release the lock earlier. A replacement may process unrelated work while inherited leases expire. It cannot cancel requests already sent. The [Phase 09 timeout](experiments/AUDIT.md#phase-09) predates the shutdown flag and submission gate. The [corrected scheduler checks](experiments/README.md#scheduler-verification) cover idle shutdown, lock reacquisition and rejection after enqueue.
 
 ## Selecting the next call
 

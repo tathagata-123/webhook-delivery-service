@@ -36,18 +36,20 @@ The receiver checks the HMAC over the path, identities, timestamp and original b
 
 ## What the local runs showed
 
-Campaign **`phase09-XOefOlkH`** at `aafde80e8f2d4ebc0af7f85cc37039a3bbebb2b3`. Each comparison shows medians of three matched trials with alternating order. Latency is acceptance to success. The crash and ingestion rows describe individual checks. Evidence names refer to the external `benchmark-repeat/` directory.
+The formal campaign measured clean source `ba0809e5e12a6d1594095047c81ea758ebc06b42` after both scheduler fixes. Each comparison varies one policy on that revision. Values are medians across three matched trials with alternating order. Latency runs from acceptance to success. Ingestion and crash recovery are individual checks.
 
-| Problem | Observation | Cost or boundary | Evidence |
-|---|---|---|---|
-| Atomic fan-out | Two concurrent identical publishes returned one receipt, two destinations and one debit. Both injected failures rolled back. | One shared guard serializes publishers. | `ingestion.jsonl` |
-| Crash recovery | After SIGKILL, the same delivery was reclaimed 34 ms after expiry. Two verified arrivals produced one local effect. | A separate one-claim case ended dead after the effect committed. | `crash.raw.json.gz`, `dead-with-effect.json` |
-| Tenant fairness | FIFO → fair lowered Beta’s success p95 from **3.05 to 1.50 s**. | Alpha’s paired p95 change ranged from −40 to +55 ms. | `pairs.json` → scheduling |
-| Overload | Backlog limits reduced the median sampled peak from **193 to 18** outstanding deliveries. | Median accepted offers fell from 637 to 456. No generator misses. | `pairs.json` → overload |
-| Slow destinations | Lowering just the tenant cap cut Beta p95 from 2.99 to 1.15 s. Lowering just the endpoint cap cut a healthy sibling’s p95 from 3.00 to 1.15 s. | With the endpoint cap, total throughput fell from 139.8 to 34.6 successes/s. | `pairs.json` → tenant, endpoint |
-| Unavailable destination | Enabling the breaker reduced verified outage 503s from **176 to 13** and healthy p95 from 4.43 to 1.03 s. | Median recovery detection lag rose from 0.163 to 1.016 s. | `pairs.json` → circuits |
+| Problem | Observation | Cost or boundary |
+|---|---|---|
+| Atomic fan-out | Two concurrent identical publishes returned the same receipt for one event, two destinations and one debit. Both injected failures rolled back. | One shared guard serializes publishers. |
+| Crash recovery | After a post-commit SIGKILL, the scheduler reclaimed the same delivery 31 ms after lease expiry. Two verified arrivals produced one receiver effect. | A separate one-claim case ended dead after the effect committed. |
+| Tenant fairness | Round-robin lowered Beta’s p95 from **2.56 to 1.03 s** versus FIFO, a median paired reduction of **59.7%**. | Alpha’s paired change ranged from −76 to +19 ms. |
+| Overload | Backlog limits cut the median sampled peak from **181 to 18** outstanding deliveries. | Median accepted offers fell from 624 to 453. The generator sent every planned offer. |
+| Slow destinations | Lowering the tenant cap from eight to two cut Beta’s p95 from 2.56 to 0.70 s. Lowering only the endpoint cap from eight to two cut a healthy sibling’s p95 from 2.54 to 0.69 s. | With the endpoint cap, total throughput fell from 146.9 to 35.2 successes/s. |
+| Unavailable destination | Circuit breaking cut verified outage 503s from **176 to 10** per 240 Alpha deliveries and Beta’s p95 from 4.04 to 0.60 s. | Median recovery detection lag rose from 0.193 to 1.005 s. |
 
-The first benchmark attempt timed out waiting for dispatcher exit after an overload arm drained. The table uses only the complete, unchanged rerun. [Methods, paired differences, checksums and the excluded attempt](experiments/README.md) explain the evidence. Both older campaigns in `experiments/results/` used dirty checkouts and different workloads.
+All 37 lab cases ended with zero pending futures and a normal final dispatcher exit. Every one of the 11,647 outbound calls followed registration. Separate fault injections confirmed that an idle SIGTERM released the advisory lock and a rejected submission caused no receiver arrival or effect.
+
+See [methods, paired results and scheduler checks](experiments/README.md) for the external evidence in `revalidation-ba0809e-GgBL4TqF/`. The [historical record](experiments/AUDIT.md) keeps the earlier timeout, Phase 09 measurements and older Git archives separate. These comparisons measure policy choices on the corrected source. They do not estimate the performance impact of the fixes themselves.
 
 ## Run locally
 
