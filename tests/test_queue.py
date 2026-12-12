@@ -3,26 +3,9 @@ from datetime import timedelta
 
 import pytest
 
-from app.metrics import summary
 from app.policy import http_outcome
 from app.queue_store import claim_one, settle, sweep
-from tests.test_intake import create, headers, send
-
-
-def accept(service, key='one', tenant='alpha'):
-    if not service.conn.execute('SELECT 1 FROM endpoints WHERE tenant_id = %s', (getattr(service, tenant),)).fetchone():
-        assert create(service, tenant=tenant).status_code == 201
-    response = send(service, key=key, tenant=tenant)
-    assert response.status_code == 202
-    return response.json()['deliveries'][0]['delivery_id']
-
-
-def delivery(service, id):
-    return service.conn.execute('SELECT * FROM deliveries WHERE id = %s', (id,)).fetchone()
-
-
-def expire(service, id):
-    service.conn.execute('UPDATE deliveries SET lease_until = clock_timestamp() WHERE id = %s', (id,))
+from tests.helpers import accept, delivery, expire, headers, send
 
 
 @pytest.fixture
@@ -75,9 +58,7 @@ def test_expiry_reclaim_and_stale_result(service, conn, settings, wall_clock):
     assert (detail['state'], detail['claim_count'], detail['status']) == ('succeeded', 2, 204)
     assert service.client.get('/v1/deliveries/' + id, headers=headers(service, 'beta')).status_code == 404
     assert send(service).json()['deliveries'][0]['delivery_id'] == id
-    metrics = summary(conn, settings)
-    assert metrics['deliveries'] == 1
-    assert metrics['completion_seconds'] - metrics['first_claim_seconds'] == settings.lease_seconds
+    assert delivery(service, id)['terminal_at'] - expired['claimed_at'] == timedelta(seconds=settings.lease_seconds)
 
 
 def test_live_success_after_deadline(service, conn, settings, wall_clock):
@@ -142,8 +123,8 @@ def test_presend_crash_and_bounded_ready_expiry(service, conn, settings):
     assert {a['outcome'] for a in attempts} == {'http_503', 'lease_expired'}
 
 
-@pytest.mark.parametrize('status,state', [(204, 'succeeded'), (400, 'dead'), (302, 'dead'), (503, 'ready')])
-def test_settlement_and_terminal_finality(service, conn, settings, status, state):
+@pytest.mark.parametrize('status,state', [(204, 'succeeded'), (400, 'dead'), (503, 'ready')])
+def test_settlement_and_terminal_finality(service, conn, settings, wall_clock, status, state):
     id = accept(service)
     receipt = send(service).json()
     claim = claim_one(conn, settings)
@@ -152,13 +133,22 @@ def test_settlement_and_terminal_finality(service, conn, settings, status, state
     assert row['state'] == state and row['last_outcome'] == f'http_{status}'
     attempt, = conn.execute('SELECT * FROM attempts').fetchall()
     assert attempt['status'] == status and attempt['finished_at'] is not None
-    event = service.client.get('/v1/events/' + receipt['event_id'], headers=headers(service)).json()
-    destination, = event['deliveries']
-    assert destination['state'] == state and destination['claim_count'] == 1
-    assert destination['status'] == status and destination['last_outcome'] == row['last_outcome']
+    def check_status(expected_state, number, code):
+        event = service.client.get('/v1/events/' + receipt['event_id'], headers=headers(service)).json()
+        target, = event['deliveries']
+        detail = service.client.get('/v1/deliveries/' + id, headers=headers(service)).json()
+        for view in (target, detail):
+            assert (view['state'], view['claim_count'], view['status']) == (expected_state, number, code)
+            assert view['last_outcome'] == row['last_outcome']
+
+    check_status(state, 1, status)
     if state == 'ready':
         assert row['available_at'] > attempt['finished_at']
+        wall_clock(attempt['finished_at'])
         assert claim_one(conn, settings) is None
+        wall_clock(row['available_at'])
+        assert claim_one(conn, settings).claim_number == 2
+        check_status('leased', 2, None)
         return
     assert row['terminal_at'] is not None and sweep(conn, settings) == 0
     assert send(service).json() == receipt

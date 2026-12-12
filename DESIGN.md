@@ -16,9 +16,9 @@ The service uses one active scheduler, direct SQL and short transactions. Postgr
 | `app/policy.py` | `http_outcome`, `decision` | Delivery and health rules, deadlines, budgets and jitter |
 | `app/circuit_breaker.py` | `health`, `CircuitBreaker` | Endpoint health evidence, cooldown and single-probe state machine |
 | `app/signing.py` | `signed_headers` | Versioned HMAC over the canonical path, identities, timestamp and exact payload bytes |
-| `app/metrics.py` | `emit`, `summary` | Bounded JSON events and a read-only DB summary |
+| `app/metrics.py` | `emit` | Serialized JSON trace events |
 | `receiver/app.py` | `verify`, `receive`, `create_app` | Independent verification, transactional deduplication and local faults |
-| `scripts/` | fixtures, bootstrap, receiver initialization, subscription demonstration | Reproducible provisioning and selective fan-out |
+| `scripts/` | fixtures, bootstrap, receiver initialization | Local provisioning and disposable test databases |
 | `experiments/` | `run.py`, `workload.py`, `report.py` | Disposable environments, bounded workloads and measured evidence |
 
 ## Event ingestion and subscriptions
@@ -66,7 +66,7 @@ The API pool has at most four connections and 16 waiting operations; admission m
 
 ## Claims, settlement and crash recovery
 
-Only the scheduler updates existing queue rows. Intake inserts new deliveries. The status API, metrics and experiment observers use plain reads. HTTP workers return outcomes to the scheduler. Queue fixtures and schema maintenance run offline. This excludes concurrent admin writes, locking reads of queue rows, DDL and overlapping restarts. The queue transitions rely on the row locks taken by their writes.
+Only the scheduler updates existing queue rows. Intake inserts new deliveries. The status API and experiment observers use plain reads. HTTP workers return outcomes to the scheduler. Queue fixtures and schema maintenance run offline. This excludes concurrent admin writes, locking reads of queue rows, DDL and overlapping restarts. The queue transitions rely on the row locks taken by their writes.
 
 **Lock-wait counterexample.** Suppose another session holds `SELECT ... FOR UPDATE` on a leased delivery. A conditional update can evaluate the lease while it is live, wait for that unchanged row, then write after expiry without evaluating the predicate again. Supporting such a holder would require locking that row first and checking fresh wall time after the wait. The advisory lock alone cannot exclude an administrator.
 

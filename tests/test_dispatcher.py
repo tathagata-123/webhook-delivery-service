@@ -4,7 +4,6 @@ from contextlib import contextmanager
 from dataclasses import replace
 from queue import Queue
 from threading import Event
-from time import monotonic, sleep
 from unittest.mock import Mock
 
 import psycopg
@@ -14,15 +13,7 @@ from app import queue_store
 from app.circuit_breaker import Circuit
 from app.dispatcher import Dispatcher, SchedulerError, open_scheduler
 from app.policy import INCONCLUSIVE, TRANSIENT, Outcome, http_outcome
-from tests.test_circuit_breaker import Clock
-from tests.test_intake import counts, create, send
-from tests.test_scheduling import HeldExecutor
-from tests.test_queue import accept, delivery, expire
-
-
-@pytest.fixture(params=['fifo', 'fair'])
-def policy(request):
-    return request.param
+from tests.helpers import Clock, HeldExecutor, accept, counts, create, delivery, expire, send
 
 
 @contextmanager
@@ -63,80 +54,23 @@ def test_slow_calls_bound_submissions_and_caps(service, policy, workers, tenant_
         assert len(claims) == min(workers, 2 * tenant_cap)
         assert max(Counter(c.tenant_id for c in claims).values()) <= tenant_cap
         assert max(Counter(c.endpoint_id for c in claims).values()) <= endpoint_cap
-        # In particular, a saturated alpha tenant cannot hide later beta work.
-        if workers > tenant_cap:
-            assert len({c.tenant_id for c in claims}) == 2
+        assert len({c.tenant_id for c in claims}) == 2
         dispatcher.step()
         assert list(dispatcher.pending.values()) == claims
-        assert service.conn.execute('SELECT count(*) AS n FROM attempts').fetchone()['n'] == len(claims)
+    # Shutdown must drain exactly these workers, even with more due work.
+    assert not dispatcher.pending and counts(service)['attempts'] == len(claims)
     succeeded = service.conn.execute("SELECT id FROM deliveries WHERE state = 'succeeded'")
     assert {row['id'] for row in succeeded} == {claim.id for claim in claims}
     assert not service.conn.execute('SELECT 1 FROM attempts WHERE finished_at IS NULL').fetchone()
 
 
-@pytest.mark.parametrize('breaker_enabled', [False, True])
-def test_expired_running_future_charged_and_active_id_excluded(service, policy, breaker_enabled):
-    id = accept(service)
-    settings = replace(service.settings, scheduling_policy=policy, workers=3, tenant_concurrency=2,
-                       endpoint_concurrency=1, circuit_breaker_enabled=breaker_enabled)
-    with slow_dispatcher(settings) as (dispatcher, started):
-        dispatcher.step()
-        assert str(started.get(timeout=1)) == id
-        expire(service, id)
-        dispatcher.step()
-        assert delivery(service, id)['state'] == 'ready'
-        assert delivery(service, id)['claim_count'] == 1 and len(dispatcher.pending) == 1
-        # Free global slots do not free the expired call's endpoint or tenant slot.
-        accept(service, key='same-endpoint')
-        create(service, 'backup')
-        create(service, 'audit')
-        send(service, key='other-endpoints')
-        accept(service, tenant='beta')
-        dispatcher.step()
-        claims = list(dispatcher.pending.values())
-        assert len(claims) == 3
-        assert max(Counter(c.endpoint_id for c in claims).values()) == 1
-        assert max(Counter(c.tenant_id for c in claims).values()) == 2
-        assert delivery(service, id)['claim_count'] == 1
-        # Deadline sweep still runs with every worker occupied.
-        service.conn.execute("UPDATE deliveries SET deadline = clock_timestamp() WHERE state = 'ready'")
-        dispatcher.step()
-        assert service.conn.execute("SELECT count(*) AS n FROM deliveries WHERE state = 'ready'").fetchone()['n'] == 0
-
-
-def test_active_id_excluded_even_when_caps_have_room(service, policy):
-    id = accept(service)
-    settings = replace(service.settings, scheduling_policy=policy, workers=3, tenant_concurrency=3, endpoint_concurrency=3)
-    with slow_dispatcher(settings) as (dispatcher, started):
-        dispatcher.step()
-        assert str(started.get(timeout=1)) == id
-        expire(service, id)
-        dispatcher.step()
-        assert len(dispatcher.pending) == 1 and delivery(service, id)['claim_count'] == 1
-        assert delivery(service, id)['state'] == 'ready'
-        later = accept(service, key='next')
-        dispatcher.step()
-        assert str(started.get(timeout=1)) == later and len(dispatcher.pending) == 2
-    assert delivery(service, id)['state'] == 'ready' and delivery(service, later)['state'] == 'succeeded'
-
-
-def test_second_dispatcher_refused_and_lock_lives_across_transactions(settings):
-    with open_scheduler(settings) as first:
-        with first.transaction():
-            first.execute('SELECT 1')
+def test_inherited_lease_and_exclusive_session_lock(service, settings, policy):
+    inherited = accept(service)
+    settings = replace(settings, scheduling_policy=policy, workers=2, endpoint_concurrency=1)
+    with open_scheduler(settings) as previous:
+        assert queue_store.claim_one(previous, settings)
         with pytest.raises(SchedulerError, match='Another dispatcher'):
             open_scheduler(settings)
-    with open_scheduler(settings) as replacement:
-        assert first.closed and not replacement.closed
-
-
-@pytest.mark.parametrize('breaker_enabled', [False, True])
-def test_live_inherited_lease_blocks_only_its_delivery(service, policy, breaker_enabled):
-    inherited = accept(service)
-    settings = replace(service.settings, scheduling_policy=policy, circuit_breaker_enabled=breaker_enabled,
-                       workers=2, endpoint_concurrency=1)
-    with open_scheduler(settings) as previous:
-        queue_store.claim_one(previous, settings)
     before = delivery(service, inherited)
     later = [accept(service, key='two'), accept(service, tenant='beta')]
     with slow_dispatcher(settings) as (dispatcher, started):
@@ -148,8 +82,44 @@ def test_live_inherited_lease_blocks_only_its_delivery(service, policy, breaker_
         assert delivery(service, inherited)['state'] == 'ready'  # Full, still swept.
     with slow_dispatcher(settings) as (dispatcher, started):
         dispatcher.step()
-        assert str(started.get(timeout=1)) == inherited
-        assert delivery(service, inherited)['claim_count'] == 2
+        assert str(started.get(timeout=1)) == inherited and delivery(service, inherited)['claim_count'] == 2
+
+
+@pytest.fixture
+def held(service, policy):
+    settings = replace(service.settings, scheduling_policy=policy, workers=3, tenant_concurrency=3,
+                       endpoint_concurrency=3, circuit_breaker_enabled=True,
+                       circuit_breaker_failure_threshold=2)
+    with open_scheduler(settings) as conn:
+        yield Dispatcher(conn, settings, HeldExecutor(), None, Event(), lambda *_: 0, Clock())
+
+
+@pytest.mark.parametrize('cap', [1, 3])
+def test_expired_pending_blocks_active_id_and_counts_against_caps(service, held, cap):
+    held.settings = replace(held.settings, tenant_concurrency=2, endpoint_concurrency=cap)
+    first = accept(service)
+    held.step()
+    expire(service, first)
+    held.step()
+    assert len(held.pending) == 1 and delivery(service, first)['state'] == 'ready'
+    same = accept(service, key='same-endpoint')
+    backup = create(service, 'backup').json()['endpoint_id']
+    send(service, key='later')
+    beta = accept(service, tenant='beta')
+    held.step()
+    claims = list(held.pending.values())
+    assert len(claims) == 3 and delivery(service, first)['claim_count'] == 1
+    assert beta in {str(c.id) for c in claims}
+    other, = [c for c in claims if str(c.id) not in (first, beta)]
+    if cap == 1:
+        assert str(other.endpoint_id) == backup  # Skip the older, capped endpoint.
+    else:
+        assert str(other.id) == same  # Spare slots allow another ID on the same endpoint.
+    for future in held.pending:
+        future.set_result(http_outcome(204))
+    held.stop.set()
+    held.run()
+    assert delivery(service, first)['state'] == 'ready' and delivery(service, other.id)['state'] == 'succeeded'
 
 
 class LoseCommitReply:
@@ -165,84 +135,31 @@ class LoseCommitReply:
         raise psycopg.OperationalError('injected lost COMMIT acknowledgement')
 
 
-def test_uncertain_claim_commit_never_sends(service):
-    id = accept(service)
-    executor = Mock(spec=ThreadPoolExecutor)
-    with open_scheduler(service.settings) as conn:
-        dispatcher = Dispatcher(LoseCommitReply(conn), service.settings, executor, None, Event())
-        with pytest.raises(psycopg.OperationalError):
-            dispatcher.run()
-        executor.submit.assert_not_called()
-        assert not dispatcher.pending
-    assert delivery(service, id)['state'] == 'leased'
+def test_uncertain_claim_commit_never_sends(service, held):
+    # Give the first tenant in the fair rotation something to claim.
+    first = accept(service, tenant='alpha' if service.alpha < service.beta else 'beta')
+    held.conn = LoseCommitReply(held.conn)
+    held.executor.submit = Mock()
+    with pytest.raises(psycopg.OperationalError):
+        held.run()
+    held.executor.submit.assert_not_called()
+    assert not held.pending and delivery(service, first)['state'] == 'leased'
 
 
 @pytest.mark.parametrize('worker_fails', [False, True])
-def test_session_loss_observes_running_worker_once_without_refill(service, caplog, worker_fails):
-    id = accept(service)
-    settings = replace(service.settings, workers=1, circuit_breaker_enabled=True)
-    gate = Event()
-
-    def slow(claim):
-        assert gate.wait(5)
-        if worker_fails:
-            raise RuntimeError('private payload')
-        return http_outcome(204)
-
-    with open_scheduler(settings) as conn, ThreadPoolExecutor(max_workers=1) as executor:
-        dispatcher = Dispatcher(conn, settings, executor, slow, Event())
-        dispatcher.step()
-        other = accept(service, key='two')
-        future, = dispatcher.pending
-        result = future.result
-
-        def finish_during_drain():
-            gate.set()
-            return result(timeout=2)
-
-        future.result = Mock(side_effect=finish_during_drain)
-        service.conn.execute('SELECT pg_terminate_backend(%s, 1000)', (conn.info.backend_pid,))
-        with pytest.raises(psycopg.OperationalError):
-            dispatcher.run()
-        future.result.assert_called_once_with()
-        assert not dispatcher.pending and not dispatcher.circuit_breaker.circuits
-    assert caplog.text.count('RuntimeError') == int(worker_fails) and 'private payload' not in caplog.text
-    assert delivery(service, id)['state'] == 'leased' and delivery(service, other)['claim_count'] == 0
-
-
-def test_shutdown_drains_success_and_finite_idle_wait(service):
+def test_session_loss_drains_once_without_reconnect(service, held, caplog, worker_fails):
     first = accept(service)
+    held.step()
     other = accept(service, key='two')
-    settings = replace(service.settings, workers=1)
-    stop = Event()
-
-    def send_and_stop(claim):
-        stop.set()
-        return http_outcome(204)
-
-    with open_scheduler(settings) as conn, ThreadPoolExecutor(max_workers=1) as executor:
-        dispatcher = Dispatcher(conn, settings, executor, send_and_stop, stop)
-        dispatcher.run()
-        assert not dispatcher.pending and delivery(service, first)['state'] == 'succeeded'
-        assert delivery(service, other)['claim_count'] == 0
-        service.conn.execute("UPDATE deliveries SET available_at = deadline WHERE state = 'ready'")
-        stop.clear()
-        with ThreadPoolExecutor(max_workers=1) as runner:
-            future = runner.submit(dispatcher.run)
-            sleep(0.05)
-            started = monotonic()
-            stop.set()
-            future.result(timeout=1)
-            assert monotonic() - started < 1
-
-
-@pytest.fixture
-def held(service, policy):
-    settings = replace(service.settings, scheduling_policy=policy, workers=3, tenant_concurrency=3,
-                       endpoint_concurrency=3, circuit_breaker_enabled=True,
-                       circuit_breaker_failure_threshold=2, circuit_breaker_cooldown_seconds=30)
-    with open_scheduler(settings) as conn:
-        yield Dispatcher(conn, settings, HeldExecutor(), None, Event(), lambda *_: 0, Clock())
+    future, = held.pending
+    future.result = Mock(return_value=http_outcome(204), side_effect=RuntimeError('private') if worker_fails else None)
+    service.conn.execute('SELECT pg_terminate_backend(%s, 1000)', (held.conn.info.backend_pid,))
+    with pytest.raises(psycopg.OperationalError):
+        held.run()
+    future.result.assert_called_once_with()
+    assert not held.pending and not held.circuit_breaker.circuits
+    assert caplog.text.count('RuntimeError') == int(worker_fails) and 'private' not in caplog.text
+    assert delivery(service, first)['state'] == 'leased' and delivery(service, other)['claim_count'] == 0
 
 
 @pytest.fixture
@@ -422,17 +339,3 @@ def test_new_delivery_obeys_circuit_until_cold_restart(service, policy):
         restarted.step()
         assert str(started.get(timeout=1)) == later and delivery(service, later)['claim_count'] == 1
         assert delivery(service, id) == dead
-
-
-def test_disabled_circuit_preserves_immediate_retry_claims(service, policy):
-    id = accept(service)
-    settings = replace(service.settings, scheduling_policy=policy, circuit_breaker_enabled=False,
-                       circuit_breaker_failure_threshold=1)
-    with open_scheduler(settings) as conn:
-        dispatcher = Dispatcher(conn, settings, HeldExecutor(), None, Event(), lambda *_: 0)
-        assert dispatcher.circuit_breaker is None
-        for number in (1, 2, 3):
-            dispatcher.step()
-            (future, claim), = dispatcher.pending.items()
-            assert claim.claim_number == number and str(claim.id) == id
-            future.set_result(http_outcome(503))

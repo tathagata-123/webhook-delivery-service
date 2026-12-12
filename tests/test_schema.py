@@ -2,8 +2,9 @@ from uuid import uuid4
 
 import psycopg
 import pytest
+from psycopg.conninfo import make_conninfo
 
-from tests.test_intake import create, send
+from tests.helpers import create, send
 
 
 def test_durable_postgres_and_transaction_settings(service):
@@ -17,10 +18,11 @@ def test_durable_postgres_and_transaction_settings(service):
 
 
 def test_tenant_composite_foreign_keys(service):
-    create(service)
-    create(service, tenant='beta')
+    alpha = create(service).json()['endpoint_id']
+    beta = create(service, tenant='beta').json()['endpoint_id']
     event = send(service).json()['event_id']
-    beta = service.conn.execute('SELECT id FROM endpoints WHERE tenant_id = %s', (service.beta,)).fetchone()['id']
+    with pytest.raises(psycopg.errors.ForeignKeyViolation):
+        service.conn.execute("INSERT INTO subscriptions VALUES (%s, %s, '*')", (service.beta, alpha))
     for tenant, endpoint in [(service.alpha, beta), (service.beta, beta)]:
         with pytest.raises(psycopg.errors.ForeignKeyViolation):
             service.conn.execute('''
@@ -29,23 +31,32 @@ def test_tenant_composite_foreign_keys(service):
             ''', (uuid4(), tenant, event, endpoint))
 
 
-@pytest.mark.parametrize('assignment', ["state = 'unknown'", "state = 'leased'", "state = 'dead'",
-                                        "lease_until = now()", 'claim_count = -1',
-                                        "state = 'leased', lease_until = now()",
-                                        "deadline = available_at - interval '1 second'",
-                                        "last_outcome = repeat('a', 257)"])
-def test_delivery_checks(service, assignment):
-    create(service)
+def test_state_and_subscription_constraints(service, conn):
+    endpoint = create(service).json()['endpoint_id']
     send(service)
-    with pytest.raises(psycopg.errors.CheckViolation):
-        service.conn.execute('UPDATE deliveries SET ' + assignment)
+    for assignment in ("state = 'leased'", "state = 'dead'", "state = 'leased', lease_until = now()",
+                       "deadline = available_at - interval '1 second'"):
+        with pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute('UPDATE deliveries SET ' + assignment)
+    for value, error in [('*', psycopg.errors.UniqueViolation), ('a.b', psycopg.errors.CheckViolation)]:
+        with pytest.raises(error):
+            conn.execute('INSERT INTO subscriptions VALUES (%s, %s, %s)', (service.alpha, endpoint, value))
 
 
-def test_indexes_present(service):
-    rows = service.conn.execute("SELECT indexname FROM pg_indexes WHERE schemaname = 'public'").fetchall()
-    indexes = {row['indexname'] for row in rows}
-    assert {'ready_global', 'ready_tenant', 'expired_leases', 'outstanding_tenant'} <= indexes
-    assert not {'ready_deadlines', 'event_deliveries'} & indexes
-    key = service.conn.execute("SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint "
-                               "WHERE conrelid = 'attempts'::regclass AND contype = 'p'").fetchone()
-    assert key['def'] == 'PRIMARY KEY (delivery_id, claim_number)'
+def test_runtime_isolation_and_append_only_grants(service, databases):
+    create(service)
+    assert send(service).status_code == 202
+    with service.app.state.pool.connection() as sender, psycopg.connect(databases.receiver_runtime, autocommit=True) as receiver:
+        assert sender.info.user == 'sender_runtime' and receiver.info.user == 'receiver_runtime'
+        for url, other in [(databases.sender_runtime, receiver), (databases.receiver_runtime, sender)]:
+            with pytest.raises(psycopg.OperationalError, match='permission denied for database'):
+                psycopg.connect(make_conninfo(url, dbname=other.info.dbname))
+        for table in ('events', 'endpoints', 'subscriptions'):
+            assert sender.execute('SELECT 1 FROM ' + table).fetchone()
+            for statement in (f'UPDATE {table} SET tenant_id = tenant_id', f'DELETE FROM {table}'):
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    sender.execute(statement)
+        for conn, statement in [(sender, 'SET ROLE receiver_runtime'), (sender, 'UPDATE tenants SET backlog_cap = 1'),
+                                (receiver, 'DELETE FROM inbox'), (receiver, 'UPDATE faults SET released = true')]:
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(statement)

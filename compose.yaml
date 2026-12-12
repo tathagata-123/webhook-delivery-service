@@ -1,4 +1,3 @@
-name: webhook-phase1
 x-app: &app
   build: .
   image: ${COMPOSE_PROJECT_NAME}-app:local
@@ -7,35 +6,29 @@ x-app: &app
     options:
       max-size: 10m
       max-file: '3'
+  depends_on:
+    db:
+      condition: service_healthy
   environment: &environment
     DATABASE_URL: postgresql://sender_runtime:${SENDER_RUNTIME_PASSWORD:?Run scripts.local_fixture}@db:5432/sender
     CONFIG_PATH: /service/.local/config.json
     LOCAL_DEMO: '1'
-    GLOBAL_CAP: ${GLOBAL_CAP:-2000}
-    DELIVERY_LIFETIME: ${DELIVERY_LIFETIME:-600}
-    MAX_CLAIMS: ${MAX_CLAIMS:-5}
-    LEASE_SECONDS: ${LEASE_SECONDS:-30}
-    RETRY_BASE: ${RETRY_BASE:-1}
-    RETRY_CAP: ${RETRY_CAP:-60}
-    POLL_INTERVAL: ${POLL_INTERVAL:-0.1}
-    SWEEP_LIMIT: ${SWEEP_LIMIT:-100}
-    SCHEDULING_POLICY: ${SCHEDULING_POLICY:-fifo}
-    CIRCUIT_BREAKER_ENABLED: ${CIRCUIT_BREAKER_ENABLED:-false}
-    CIRCUIT_BREAKER_FAILURE_THRESHOLD: ${CIRCUIT_BREAKER_FAILURE_THRESHOLD:-5}
-    CIRCUIT_BREAKER_COOLDOWN_SECONDS: ${CIRCUIT_BREAKER_COOLDOWN_SECONDS:-30}
+    # Pass explicit overrides through. Settings owns the defaults.
+    GLOBAL_CAP:
+    DELIVERY_LIFETIME:
 services:
-  db:
+  db: &postgres
     image: postgres:17.7-bookworm
-    environment:
+    environment: &postgres_env
       POSTGRES_USER: sender
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run local_fixture.py first}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run scripts.local_fixture}
       POSTGRES_DB: sender
       POSTGRES_INITDB_ARGS: --data-checksums
     command: [postgres, -c, fsync=on, -c, synchronous_commit=on, -c, full_page_writes=on, -c, timezone=UTC]
     volumes:
       - sender_data:/var/lib/postgresql/data
     healthcheck:
-      test: [CMD-SHELL, 'pg_isready -U sender -d sender']
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
       interval: 2s
       timeout: 3s
       retries: 30
@@ -48,18 +41,12 @@ services:
     environment:
       <<: *environment
       DATABASE_URL: postgresql://sender:${POSTGRES_PASSWORD}@db:5432/sender
-    depends_on:
-      db:
-        condition: service_healthy
   api:
     <<: *app
     volumes:
       - ./.local/config.json:/service/.local/config.json:ro
     ports:
-      - '127.0.0.1:8000:8000'
-    depends_on:
-      db:
-        condition: service_healthy
+      - '127.0.0.1::8000'
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/readyz', timeout=4)"]
       interval: 5s
@@ -71,21 +58,28 @@ services:
     environment:
       <<: *environment
       SIGNING_PATH: /service/.local/signing.json
-      WORKERS: ${WORKERS:-8}
-      TENANT_CONCURRENCY: ${TENANT_CONCURRENCY:-4}
-      ENDPOINT_CONCURRENCY: ${ENDPOINT_CONCURRENCY:-2}
+      WORKERS:
+      TENANT_CONCURRENCY:
+      ENDPOINT_CONCURRENCY:
+      MAX_CLAIMS:
+      LEASE_SECONDS:
+      RETRY_BASE:
+      RETRY_CAP:
+      POLL_INTERVAL:
+      SWEEP_LIMIT:
+      SCHEDULING_POLICY:
+      CIRCUIT_BREAKER_ENABLED:
+      CIRCUIT_BREAKER_FAILURE_THRESHOLD:
+      CIRCUIT_BREAKER_COOLDOWN_SECONDS:
     volumes:
       - ./.local/config.json:/service/.local/config.json:ro
       - ./.local/signing.json:/service/.local/signing.json:ro
     stop_grace_period: 40s
-    depends_on:
-      db:
-        condition: service_healthy
   receiver:
     <<: *app
     command: [uvicorn, 'receiver.app:create_app', --factory, --host, '0.0.0.0', --port, '9000', --workers, '1', --backlog, '64', --no-access-log]
     environment:
-      RECEIVER_DATABASE_URL: postgresql://receiver_runtime:${RECEIVER_PASSWORD}@db:5432/receiver
+      RECEIVER_DATABASE_URL: postgresql://receiver_runtime:${RECEIVER_PASSWORD:?Run scripts.local_fixture}@db:5432/receiver
       SIGNING_PATH: /service/.local/signing.json
     volumes:
       - ./.local/signing.json:/service/.local/signing.json:ro
@@ -94,9 +88,6 @@ services:
       interval: 2s
       timeout: 3s
       retries: 10
-    depends_on:
-      db:
-        condition: service_healthy
   receiver-init:
     <<: *app
     profiles: [tools]
@@ -104,29 +95,21 @@ services:
     environment:
       ADMIN_DATABASE_URL: postgresql://sender:${POSTGRES_PASSWORD}@db:5432/sender
       SENDER_RUNTIME_PASSWORD: ${SENDER_RUNTIME_PASSWORD}
-      RECEIVER_PASSWORD: ${RECEIVER_PASSWORD}
-    depends_on:
-      db:
-        condition: service_healthy
+      RECEIVER_PASSWORD: ${RECEIVER_PASSWORD:?Run scripts.local_fixture}
   test-db:
-    image: postgres:17.7-bookworm
+    <<: *postgres
     profiles: [tools]
+    networks: [testing]
     environment:
+      <<: *postgres_env
       POSTGRES_USER: tester
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run local_fixture.py first}
+      POSTGRES_PASSWORD: ${TEST_PASSWORD:?Run scripts.local_fixture}
       POSTGRES_DB: webhook_test
-      POSTGRES_INITDB_ARGS: --data-checksums
-    command: [postgres, -c, fsync=on, -c, synchronous_commit=on, -c, full_page_writes=on, -c, timezone=UTC]
-    # Separate database/server and volume; tests never touch sender_data.
     volumes:
       - test_data:/var/lib/postgresql/data
-    healthcheck:
-      test: [CMD-SHELL, 'pg_isready -U tester -d webhook_test']
-      interval: 2s
-      timeout: 3s
-      retries: 30
   tests:
     <<: *app
+    networks: [testing]
     profiles: [tools]
     volumes:
       - ./.local/config.json:/service/.local/config.json:ro
@@ -134,12 +117,16 @@ services:
     environment:
       LOCAL_DEMO: '1'
       CONFIG_PATH: /service/.local/config.json
-      DATABASE_URL: postgresql://tester:${POSTGRES_PASSWORD}@test-db:5432/webhook_test
-      TEST_DATABASE_URL: postgresql://tester:${POSTGRES_PASSWORD}@test-db:5432/webhook_test
+      SENDER_RUNTIME_PASSWORD: ${TEST_SENDER_PASSWORD:?Run scripts.local_fixture}
+      RECEIVER_PASSWORD: ${TEST_RECEIVER_PASSWORD:?Run scripts.local_fixture}
+      TEST_DATABASE_URL: postgresql://tester:${TEST_PASSWORD}@test-db:5432/webhook_test
     command: [python, -m, pytest, -q]
     depends_on:
       test-db:
         condition: service_healthy
+networks:
+  testing:
+    internal: true
 volumes:
   sender_data:
   test_data:

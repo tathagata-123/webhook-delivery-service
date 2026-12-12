@@ -32,7 +32,7 @@ The receiver is a cooperating example application, not part of the sender's deli
 - FIFO or tenant round-robin scheduling; bounded global, tenant and endpoint concurrency; token bucket rate limits and atomic backlog admission.
 - Optional endpoint circuit breakers with one recovery probe.
 - Tenant HMAC signatures over path, identity, timestamp and raw bytes, with receiver-side transactional inbox deduplication and one local business mutation per retained delivery identity.
-- Tenant-scoped event and delivery status, JSON operational events and a read-only metrics summary.
+- Tenant-scoped event and delivery status and serialized JSON trace events.
 
 ## Delivery lifecycle
 
@@ -63,7 +63,7 @@ The receiver database contains `inbox` (unique endpoint/delivery identity), `bus
 
 ## Setup
 
-Run these commands from the repository root with Docker Compose v2 or later and Python 3. The image installs the dependencies pinned in `requirements.txt`. Start from a fresh checkout without a `.local/` directory and with loopback port 8000 free. This schema requires new databases. Keep existing fixtures and volumes intact.
+Run these commands from the repository root with Docker Compose v2 or later and Python 3. The image installs the dependencies pinned in `requirements.txt`. Start from a fresh checkout without a `.local/` directory. Docker chooses a free loopback port. This schema requires new databases. Keep existing fixtures and volumes intact.
 
 ```sh
 export COMPOSE_PROJECT_NAME="webhook-$(python3 -c 'import uuid; print(uuid.uuid4().hex[:12])')"
@@ -73,17 +73,15 @@ webhook_compose build api
 webhook_compose up -d --wait db
 webhook_compose run --rm bootstrap       # Refuses a populated sender database
 webhook_compose run --rm receiver-init   # Safe to repeat
-webhook_compose up -d --wait api receiver dispatcher
+webhook_compose up -d --wait api
+webhook_compose up -d --wait receiver
+webhook_compose up -d --wait dispatcher
+API="http://$(webhook_compose port api 8000)"
+echo "$API/docs"
 webhook_compose ps
 ```
 
-See the [route list](http://localhost:8000/docs) and use the request examples below. Keep the same shell and project name for the following commands. Stop while retaining data with `webhook_compose --profile tools down`. The API and dispatcher use a restricted sender role. The receiver has its own database and runtime role. Only the dispatcher and receiver mount the tenant signing keys. Keep the ignored `.local/` credentials private.
-
-Use the API container to read the current queue summary.
-
-```sh
-webhook_compose exec -T api python -m app.metrics
-```
+Open the printed docs URL and use the request examples below. Keep the same shell and project name for the following commands. Stop while retaining data with `webhook_compose --profile tools down`. The API and dispatcher use a restricted sender role. The receiver has its own database and runtime role. Each role can connect only to its own application database. Only the dispatcher and receiver mount the tenant signing keys. Keep the ignored `.local/` credentials private.
 
 Stop the dispatcher and wait for it to exit before starting a replacement with circuits and fair scheduling.
 
@@ -105,15 +103,15 @@ CIRCUIT_BREAKER_COOLDOWN_SECONDS=2 SCHEDULING_POLICY=fair webhook_compose up -d 
 
 Tenant quotas are persisted: editing fixture JSON does not modify installed tenants. HTTP connect/read/write/pool timeouts are 2/5/5/1 seconds. API payloads are bounded at 65,536 bytes, with a five-second body-read timeout. See [DESIGN.md](DESIGN.md) for transaction and failure semantics.
 
-## Tests and demonstrations
+## Tests and ingestion verification
 
-After local setup, run the full suite against a separate PostgreSQL test server and volume.
+After local setup, run the full suite against a separate PostgreSQL test server with its own volume, internal network and passwords. Each run creates and drops a fresh pair of randomly named databases. The API, scheduler and receiver use their restricted roles.
 
 ```sh
 webhook_compose run --rm tests
 ```
 
-For a self-contained check, the verification runner creates a random Compose project with no host ports, runs the full suite and the subscription demonstration, then removes its databases and volume. No prior setup is needed.
+For a self-contained check, the verification runner creates a random Compose project with no host ports, runs the full suite and the focused ingestion test, then removes its databases and volume. No prior setup is needed.
 
 ```sh
 python3 experiments/run.py --experiment verification --output experiments/results/my-verification
@@ -121,7 +119,7 @@ cat experiments/results/my-verification/tests.txt
 cat experiments/results/my-verification/subscriptions.txt
 ```
 
-The subscription demonstration publishes each event twice and checks receipts against the stored delivery rows.
+The focused test `tests/test_subscriptions.py::test_ingestion_routing` publishes each event twice and checks receipts against the stored delivery rows.
 
 | Event | Destinations |
 |---|---|
@@ -139,14 +137,14 @@ Use these requests on a fresh local installation. The API derives the tenant fro
 ```sh
 TOKEN=$(python3 -c 'import json; print(json.load(open(".local/tokens.json"))["alpha"])')
 TENANT=$(python3 -c 'import json; print(json.load(open(".local/config.json"))["tenants"][0]["id"])')
-curl -sS http://localhost:8000/v1/endpoints -H "Authorization: Bearer $TOKEN" \
+curl -sS "$API/v1/endpoints" -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"url":"http://receiver:9000/hooks/'"$TENANT"'/orders","event_types":["order_created"]}'
-curl -sS http://localhost:8000/v1/events -H "Authorization: Bearer $TOKEN" \
+curl -sS "$API/v1/events" -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -H 'Idempotency-Key: example-order-1' \
   -d '{"type":"order_created","order_id":101}'
 # Copy event_id from the receipt:
-curl -sS "http://localhost:8000/v1/events/<event_id>" -H "Authorization: Bearer $TOKEN"
+curl -sS "$API/v1/events/<event_id>" -H "Authorization: Bearer $TOKEN"
 ```
 
 Endpoint creation requires exactly `url` and `event_types`. Only `http://receiver:9000/hooks/<canonical-tenant-uuid>/<slug>` is accepted. The slug must match `[a-z][a-z0-9_]{0,31}`. A new URL returns 201 with its server-generated `endpoint_id`. A repeat returns 409 and leaves the subscriptions unchanged. Supply 1–16 distinct names of 1–64 characters matching `[a-z]+(?:_[a-z]+)*`, or just `["*"]`.

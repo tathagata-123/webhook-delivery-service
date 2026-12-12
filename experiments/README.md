@@ -47,7 +47,7 @@ Circuit JSON records the database release time (`outage_at`), the dispatcher tim
 
 The sender records outbound calls immediately before `send_once` and matches results by `(delivery_id, claim_number)`. The report reconciles those calls with closed attempts after drain. A claim alone cannot establish that HTTP started. Verified receiver arrivals are independent evidence. Receiver inbox and business records prove committed local effects. The crash and lost-response JSON retain both timelines. Comparative cohorts retain delivery-level CSV with `claim_count` and aggregate observations. No arbitrary response bodies, secrets or payload dumps are retained.
 
-Transaction tests exercise final-slot intake races, rollback during fan-out and debit, capped scheduling and expired future accounting. The experiment reconciles accepted events and destinations against final database rows. Tests separately cover no-match atomic rejection, frozen receipts, tenant isolation and final delivery states. `--experiment verification` runs the full suite and subscription demonstration. The `circuits` arm exercises real HTTP failures and single-probe recovery.
+Transaction tests exercise final-slot intake races, rollback during fan-out and debit, capped scheduling and expired future accounting. The experiment reconciles accepted events and destinations against final database rows. Tests separately cover no-match atomic rejection, frozen receipts, tenant isolation and final delivery states. `--experiment verification` runs the full suite and records a separate run of `test_ingestion_routing` in `subscriptions.txt`. The `circuits` arm exercises real HTTP failures and single-probe recovery.
 
 ## Interpretation
 

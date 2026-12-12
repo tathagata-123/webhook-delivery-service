@@ -29,9 +29,13 @@ def main():
     write('config.json', json.dumps({'local_demo': True, 'tenants': tenants}, indent=2) + '\n')
     write('tokens.json', json.dumps(tokens) + '\n')
     write('signing.json', json.dumps(signing) + '\n')
-    write('compose.env', ''.join(f'{key}={secrets.token_hex(32)}\n' for key in (
-        'POSTGRES_PASSWORD', 'SENDER_RUNTIME_PASSWORD', 'RECEIVER_PASSWORD')))
+    runtime = {key: secrets.token_hex(32) for key in ('SENDER_RUNTIME_PASSWORD', 'RECEIVER_PASSWORD')}
+    private = ('POSTGRES_PASSWORD', 'TEST_PASSWORD', 'TEST_SENDER_PASSWORD', 'TEST_RECEIVER_PASSWORD')
+    passwords = {key: secrets.token_hex(32) for key in private}
+    passwords.update(runtime)
+    write('compose.env', ''.join(f'{key}={value}\n' for key, value in passwords.items()))
     print('Local fixture ready in .local/ (private, for local use only).')
+    return runtime
 
 
 if __name__ == '__main__':

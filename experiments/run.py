@@ -31,7 +31,7 @@ def host(args):
         metadata['memory_bytes'] = os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES')
     (output / 'host.json').write_text(json.dumps(metadata, indent=2)+'\n')
     project = 'webhook-exp-' + uuid4().hex[:12]
-    env = {**os.environ, 'PHASE4_OUTPUT': str(output)}
+    env = {**os.environ, 'LAB_OUTPUT': str(output), 'LAB_PASSWORD': uuid4().hex}
     dc = ['docker', 'compose', '-p', project, '-f', str(root/'experiments/compose.yaml')]
     print('Isolated project:', project, 'Results:', output, flush=True)
     try:
@@ -49,8 +49,7 @@ class Lab:
     def __init__(self, args, name, seed, **overrides):
         import httpx
         import psycopg
-        from psycopg.conninfo import conninfo_to_dict, make_conninfo
-        from scripts.isolated import disposable_database
+        from scripts.isolated import disposable_databases
         from psycopg.rows import dict_row
         from tempfile import TemporaryDirectory
         from contextlib import ExitStack
@@ -70,22 +69,16 @@ class Lab:
         self.tokens = json.loads(Path('.local/tokens.json').read_text())
         config = json.loads(Path(self.env['CONFIG_PATH']).read_text())
         self.tenants = {t['name']: t['id'] for t in config['tenants']}
-        values = dict(line.split('=', 1) for line in Path('.local/compose.env').read_text().splitlines())
         try:
-            sender = self.stack.enter_context(disposable_database())
-            receiver = self.stack.enter_context(disposable_database())
-            self.run_tool('scripts.bootstrap', DATABASE_URL=sender)
-            self.run_tool('scripts.init_receiver', ADMIN_DATABASE_URL=sender,
-                          RECEIVER_DATABASE=conninfo_to_dict(receiver)['dbname'],
-                          SENDER_RUNTIME_PASSWORD=values['SENDER_RUNTIME_PASSWORD'],
-                          RECEIVER_PASSWORD=values['RECEIVER_PASSWORD'])
-            self.conn = self.stack.enter_context(psycopg.connect(sender, autocommit=True, row_factory=dict_row,
+            databases = self.stack.enter_context(disposable_databases())
+            self.conn = self.stack.enter_context(psycopg.connect(databases.sender, autocommit=True, row_factory=dict_row,
                 connect_timeout=3, options='-c statement_timeout=5000 -c lock_timeout=2000'))
-            self.rc = self.stack.enter_context(psycopg.connect(receiver, autocommit=True, row_factory=dict_row,
+            self.rc = self.stack.enter_context(psycopg.connect(databases.receiver, autocommit=True, row_factory=dict_row,
                 connect_timeout=3, options='-c statement_timeout=5000 -c lock_timeout=2000'))
-            self.env.pop('TEST_DATABASE_URL')
-            self.env['DATABASE_URL'] = make_conninfo(sender, user='sender_runtime', password=values['SENDER_RUNTIME_PASSWORD'])
-            self.receiver_url = make_conninfo(receiver, user='receiver_runtime', password=values['RECEIVER_PASSWORD'])
+            for key in ('TEST_DATABASE_URL', 'SENDER_RUNTIME_PASSWORD', 'RECEIVER_PASSWORD'):
+                self.env.pop(key)
+            self.env['DATABASE_URL'] = databases.sender_runtime
+            self.receiver_url = databases.receiver_runtime
             self.client = self.stack.enter_context(httpx.Client(base_url='http://127.0.0.1:8000',
                 trust_env=False, timeout=5, limits=httpx.Limits(max_connections=8, max_keepalive_connections=8)))
             self.receiver = self.stack.enter_context(httpx.Client(base_url='http://127.0.0.1:9000', trust_env=False, timeout=3))
@@ -99,9 +92,6 @@ class Lab:
         except BaseException:
             self.close()
             raise
-
-    def run_tool(self, module, **options):
-        command([sys.executable, '-m', module], env={**self.env, **options}, stdout=subprocess.DEVNULL, timeout=30)
 
     def now(self):
         return self.conn.execute('SELECT clock_timestamp() AS t').fetchone()['t'].isoformat()
@@ -402,18 +392,18 @@ def circuits(args):
 
 def inside(args):
     from scripts.local_fixture import main as fixtures
-    fixtures()
+    os.environ.update(fixtures())
     config = Path('.local/config.json')
     data = json.loads(config.read_text())
     for tenant in data['tenants']:
         tenant.update(token_rate=100000,token_burst=100000,backlog_cap=100000)
     config.write_text(json.dumps(data))  # Only the lab's tmpfs fixture.
-    os.environ['DATABASE_URL'] = os.environ['TEST_DATABASE_URL']
     if args.experiment in ('all','verification'):
-        for name,cmd in [('tests',[sys.executable,'-m','pytest','-q','-p','no:cacheprovider']),
-                         ('subscriptions',[sys.executable,'-m','scripts.subscription_demo'])]:
-            with open('/results/'+name+'.txt','w') as stream:
-                command(cmd,stdout=stream,stderr=subprocess.STDOUT,timeout=180)
+        pytest = [sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider']
+        routing = 'tests/test_subscriptions.py::test_ingestion_routing'
+        for name, targets in [('tests', []), ('subscriptions', ['-s', routing])]:
+            with open('/results/'+name+'.txt','x') as stream:
+                command(pytest + targets, stdout=stream, stderr=subprocess.STDOUT, timeout=180)
             print('Passed:',name,flush=True)
     for name,fn in [('crash',lambda a:reliability(a,'crash')),('duplicate',lambda a:reliability(a,'duplicate')),
                     ('scheduling',scheduling),('overload',overload),('circuits',circuits)]:

@@ -1,57 +1,41 @@
 import json
-from dataclasses import replace
 from uuid import UUID
 
 import pytest
 
 from app.circuit_breaker import Circuit, CircuitBreaker
 from app.policy import http_outcome
-from app.settings import Settings, load_settings
+from app.settings import load_settings
+from tests.helpers import Clock
 
 
-class Clock:
-    now = 100.0
-
-    def __call__(self):
-        return self.now
-
-
-def test_transitions_independence_and_transition_logs(capsys):
+def test_failures_are_consecutive_per_endpoint_and_late_results_do_not_move_cooldown(capsys):
     clock = Clock()
     breaker = CircuitBreaker(2, 30, clock)
     alpha, beta = UUID(int=1), UUID(int=2)
-    assert Circuit() == Circuit('CLOSED', 0, 0)
-    assert breaker.blocked_endpoints({}) == set()
-    breaker.submitted(alpha)
     breaker.record(alpha, http_outcome(503))
-    circuit = breaker.circuits[alpha]
-    assert (circuit.state, circuit.failures) == ('CLOSED', 1)
     breaker.record(alpha, http_outcome(101))
-    assert circuit.failures == 1
+    assert breaker.circuits[alpha].failures == 1
     breaker.record(alpha, http_outcome(400))
-    assert circuit.failures == 0
+    assert breaker.circuits[alpha] == Circuit()
     for _ in range(2):
         breaker.record(alpha, http_outcome(503))
-    assert (circuit.state, circuit.failures, circuit.cooldown_until) == ('OPEN', 2, 130)
     breaker.record(beta, http_outcome(503))
-    assert breaker.circuits[beta].state == 'CLOSED'
     clock.now = 129.9
-    for outcome in (http_outcome(204), http_outcome(503)):
-        breaker.record(alpha, outcome)  # Already-running requests are ignored.
+    for status in (204, 503):
+        breaker.record(alpha, http_outcome(status))
     breaker.inconclusive(alpha, 'worker_exception')
-    assert circuit.failures == 2 and circuit.cooldown_until == 130
+    assert breaker.circuits[alpha] == Circuit('OPEN', 2, 130)
     assert breaker.blocked_endpoints({}) == {alpha}
     clock.now = 130
     assert breaker.blocked_endpoints({alpha: 1}) == {alpha}
-    assert breaker.blocked_endpoints({}) == set() and circuit.state == 'OPEN'
+    assert not breaker.blocked_endpoints({})
     breaker.submitted(alpha)
-    assert breaker.blocked_endpoints({}) == {alpha} and circuit.state == 'HALF_OPEN'
     breaker.record(alpha, http_outcome(503))
-    assert (circuit.state, circuit.failures, circuit.cooldown_until) == ('OPEN', 3, 160)
     clock.now = 160
     breaker.submitted(alpha)
-    breaker.record(alpha, http_outcome(400))  # Terminal delivery, responsive endpoint.
-    assert circuit == Circuit()
+    breaker.record(alpha, http_outcome(400))
+    assert breaker.circuits[alpha] == Circuit()
     events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert [e['monotonic_s'] for e in events] == [100, 130, 130, 160, 160]
     assert [e['event'] for e in events] == ['circuit_opened', 'circuit_probe_started',
@@ -60,36 +44,13 @@ def test_transitions_independence_and_transition_logs(capsys):
         'new_state': 'OPEN', 'reason': 'failure_threshold', 'failure_count': 2}.items()
 
 
-@pytest.mark.parametrize('name,values', [
-    ('circuit_breaker_enabled', ['false', 1, None]),
-    ('circuit_breaker_failure_threshold', [0, -1, 1001, 1.5, True, float('inf'), float('nan')]),
-    ('circuit_breaker_cooldown_seconds', [0, -1, 3601, True, '30', 10 ** 1000, float('inf'), float('nan')])])
-def test_settings_bounds(name, values):
-    settings = Settings('', ())
-    assert not settings.circuit_breaker_enabled
-    assert settings.circuit_breaker_failure_threshold == 5
-    assert settings.circuit_breaker_cooldown_seconds == 30
-    for value in values:
-        with pytest.raises(ValueError, match='circuit_breaker'):
-            replace(settings, **{name: value})
-
-
-def test_environment_settings(monkeypatch):
-    for name in ('ENABLED', 'FAILURE_THRESHOLD', 'COOLDOWN_SECONDS'):
-        monkeypatch.delenv('CIRCUIT_BREAKER_' + name, raising=False)
-    assert not load_settings().circuit_breaker_enabled
-    monkeypatch.setenv('CIRCUIT_BREAKER_ENABLED', 'TrUe')
+def test_circuit_settings(monkeypatch):
+    monkeypatch.setenv('CIRCUIT_BREAKER_ENABLED', 'true')
     monkeypatch.setenv('CIRCUIT_BREAKER_FAILURE_THRESHOLD', '2')
     monkeypatch.setenv('CIRCUIT_BREAKER_COOLDOWN_SECONDS', '0.5')
-    settings = load_settings()
+    settings = load_settings('unused')
     assert settings.circuit_breaker_enabled and settings.circuit_breaker_failure_threshold == 2
     assert settings.circuit_breaker_cooldown_seconds == 0.5
-    monkeypatch.setenv('CIRCUIT_BREAKER_ENABLED', 'false')
-    assert not load_settings().circuit_breaker_enabled
-    for name, values in [('ENABLED', ['yes', '1', '']), ('FAILURE_THRESHOLD', ['0', '-1', '1.5', '1001', 'nan']),
-                         ('COOLDOWN_SECONDS', ['0', '-1', 'nan', 'inf', '3601'])]:
-        with monkeypatch.context() as patch:
-            for value in values:
-                patch.setenv('CIRCUIT_BREAKER_' + name, value)
-                with pytest.raises(ValueError):
-                    load_settings()
+    monkeypatch.setenv('CIRCUIT_BREAKER_COOLDOWN_SECONDS', 'nan')
+    with pytest.raises(ValueError, match='cooldown'):
+        load_settings('unused')

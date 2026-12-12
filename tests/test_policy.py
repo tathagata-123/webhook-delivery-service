@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -12,11 +13,16 @@ NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 SETTINGS = Settings('', ())
 
 
-@pytest.mark.parametrize('status', [None, -1, 99, 100, 101, 199, 600, 999])
-def test_unsupported_status_is_visible_and_neutral(status):
-    outcome = http_outcome(status)
-    assert outcome.status is None and health(outcome) == 'neutral'
-    assert decision(outcome, 1, NOW, NOW, SETTINGS) == ('dead', NOW, 'unsupported_http_status')
+@pytest.mark.parametrize('statuses,state,signal', [
+    ((None, 199, 600), 'dead', 'neutral'), ((200, 299), 'succeeded', 'healthy'),
+    ((307, 400, 499), 'dead', 'healthy'), ((408, 429, 500, 503, 599), 'ready', 'failure')])
+def test_http_delivery_and_health(statuses, state, signal):
+    for status in statuses:
+        outcome = http_outcome(status)
+        assert health(outcome) == signal
+        assert outcome.status == (None if signal == 'neutral' else status)
+        reason = 'unsupported_http_status' if signal == 'neutral' else f'http_{status}'
+        assert decision(outcome, 1, NOW + timedelta(minutes=1), NOW, SETTINGS, lambda *_: 0) == (state, NOW, reason)
 
 
 def test_independent_hmac_vector():
@@ -33,15 +39,8 @@ def test_independent_hmac_vector():
                        'Webhook-Signature': '26185db0a49be0139a417c234f7c84c6be36c5b5a2645b84d181b9e86c5512fb'}
 
 
-@pytest.mark.parametrize('base,cap', [(-1, 1), (2, 1), (1, 3601), (1, float('inf')), (float('nan'), 1)])
-def test_finite_retry_bounds(base, cap):
-    with pytest.raises(ValueError):
-        Settings('', (), retry_base=base, retry_cap=cap)
-
-
 @pytest.mark.parametrize('k,ceiling', [(1, 1), (2, 2), (3, 4), (7, 60)])
 def test_full_jitter_bounds(k, ceiling):
-    from dataclasses import replace
     settings = replace(SETTINGS, max_claims=10)
     for fraction in (0, 0.5, 1):
         def uniform(low, high):

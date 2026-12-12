@@ -13,8 +13,8 @@ The tests use disposable PostgreSQL databases and real HTTP receivers. This matr
 | Unsent or uncertain claims | Commit before submission, no send after uncertain commit | Pre-send final-claim exhaustion, failed probe submission with drain, uncertain COMMIT acknowledgement, unrelated progress during live inherited leases |
 | Retry budgets and terminal states | `policy`, `queue_store.settle`, `queue_store.sweep` | Mock HTTP statuses and transport errors, ignored remote hints, jitter bounds, exact deadline, exhaustion and terminal finality |
 | Circuit isolation and single probe | `CircuitBreaker`, dispatcher filters | Both policies, open/cooldown, drain-before-probe, all probe outcomes, stale settlement, fatal commit, new delivery while open, restart reset; matched real HTTP experiment |
-| Receiver signature and local effects | `verify`, `receive`, separate DB roles | Tampered paths, bytes, identities, timestamps and duplicate headers rejected before arrival, concurrent duplicates, constraint failure then retry, pre-accept 503, lost response, expired return and role isolation |
-| SQL and connection discipline | Explicit short transactions, bounded pools, static queries/quoted DDL | Schema constraints/indexes, durability assertions, idle scheduler while HTTP runs, no receiver idle transaction during delayed errors, repeated restricted-role provisioning |
+| Receiver signature and local effects | `verify`, `receive`, separate DB roles | Tampered paths, bytes, identities, timestamps and duplicate headers rejected before arrival, concurrent duplicates, constraint failure then retry, pre-accept 503, lost response, crash recovery and role isolation |
+| SQL and connection discipline | Explicit short transactions, bounded pools, static queries/quoted DDL | State constraints, composite foreign keys, cross-database connection denials, durability assertions, idle scheduler while HTTP runs, no receiver idle transaction during delayed errors, repeated restricted-role provisioning |
 
 ## Archived verification
 
