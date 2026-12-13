@@ -100,14 +100,14 @@ def claim_one(conn, settings, blocked_tenants=(), blocked_endpoints=(), active_i
         ''', (row['id'], owned['claim_number'], owned['claimed_at'], owned['lease_until']))
         if inserted.rowcount != 1:
             raise RuntimeError('Claim did not create an attempt')
-    # If COMMIT raises (including an uncertain commit), no claim escapes to a worker.
+    # A worker must never receive a claim whose commit is uncertain.
     claim = Claim(**row, claim_number=owned['claim_number'])
     emit('claim', tenant_id=claim.tenant_id, delivery_id=claim.id, claim_number=claim.claim_number)
     return claim
 
 
 def finish(conn, delivery_id, claim_number, deadline, outcome, settings, uniform, *, expired=False):
-    # The scheduler is the only writer. Match the count to the exact attempt we will close.
+    # The claim number prevents a late result from closing a newer attempt.
     comparison = '<=' if expired else '>'
     with conn.transaction():
         now = conn.execute('SELECT clock_timestamp() AS now').fetchone()['now']
@@ -150,7 +150,7 @@ def sweep(conn, settings, uniform=random.uniform):
             state = finish(conn, row['id'], row['claim_count'], row['deadline'],
                            Outcome(INCONCLUSIVE, 'lease_expired'), settings, uniform, expired=True)
         else:
-            # A single autocommit write. Ready expiry never creates or closes an attempt.
+            # Expiring a ready delivery leaves its attempt history intact.
             result = conn.execute('''
                 UPDATE deliveries SET state = 'dead', terminal_at = clock_timestamp(),
                     last_outcome = CASE WHEN claim_count >= %s THEN 'attempt_limit' ELSE 'deadline' END

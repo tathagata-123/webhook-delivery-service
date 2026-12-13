@@ -76,7 +76,7 @@ class Dispatcher:
         self.peak = 0
 
     def claim_next(self):
-        # Recompute from at most W local futures for every slot, including expired calls.
+        # A running request still occupies its slots after its lease expires.
         tenants = Counter(c.tenant_id for c in self.pending.values())
         endpoints = Counter(c.endpoint_id for c in self.pending.values())
         active_ids = [c.id for c in self.pending.values()]
@@ -154,8 +154,8 @@ class Dispatcher:
             if future.done():
                 self._observe(future, settle=True)
 
-        # Inherited leases stay ineligible until expiry. They own no local workers.
-        queue_store.sweep(self.conn, self.settings, self.uniform)  # Even with no free slots.
+        # Sweep even at capacity. Inherited leases have no local workers.
+        queue_store.sweep(self.conn, self.settings, self.uniform)
         while not self.stop.is_set() and len(self.pending) < self.settings.workers:
             claim = self.claim_next()
             if claim is None or self.stop.is_set():
@@ -192,7 +192,7 @@ def main():
     try:
         settings = load_settings()
         signing_keys = load_signing_keys()
-        # Session/lock outlive the executor; client closes only after its workers stop.
+        # Keep the advisory lock and HTTP client until all workers stop.
         with open_scheduler(settings) as conn, make_client(settings.workers) as client:
             with ThreadPoolExecutor(max_workers=settings.workers) as executor:
                 dispatcher = Dispatcher(conn, settings, executor,

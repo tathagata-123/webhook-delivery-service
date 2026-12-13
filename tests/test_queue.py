@@ -10,7 +10,7 @@ from tests.helpers import accept, delivery, expire, headers, send
 
 @pytest.fixture
 def wall_clock(conn):
-    # Resolve a controlled wall clock only on this disposable session, including at exact equality.
+    # Freeze this session's clock at exact lease and deadline boundaries.
     conn.execute('''
         CREATE FUNCTION public.clock_timestamp() RETURNS timestamptz LANGUAGE sql AS $$
             SELECT COALESCE(current_setting('test.wall_clock', true)::timestamptz, pg_catalog.clock_timestamp())

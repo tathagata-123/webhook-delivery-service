@@ -103,7 +103,7 @@ def test_inherited_lease_and_exclusive_session_lock(service, settings, policy):
         assert delivery(service, inherited) == before
         expire(service, inherited)
         dispatcher.step()
-        assert delivery(service, inherited)['state'] == 'ready'  # Full, still swept.
+        assert delivery(service, inherited)['state'] == 'ready'  # Sweep despite a full pool.
     with slow_dispatcher(settings) as (dispatcher, started):
         dispatcher.step()
         assert str(started.get(timeout=1)) == inherited and delivery(service, inherited)['claim_count'] == 2

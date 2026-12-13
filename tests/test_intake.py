@@ -14,7 +14,7 @@ from tests.helpers import RAW, bucket, counts, create, open_service, send
 
 
 def race(service, *actions, held_sql=None, **overrides):
-    # Hold the guard until every request is observably waiting on its own backend.
+    # Wait for all requests to block on the guard in separate sessions.
     settings = replace(service.settings, lock_timeout_ms=3000, pool_timeout=3, **overrides)
     with open_service(settings, service.conn) as concurrent, ThreadPoolExecutor(max_workers=len(actions)) as threads:
         with psycopg.connect(settings.database_url) as holder:
@@ -37,7 +37,7 @@ def race(service, *actions, held_sql=None, **overrides):
 
 
 def snapshot(service, **observations):
-    # Captured by pytest normally. The ingestion experiment retains these JSON lines.
+    # The ingestion and overload experiments save these snapshots as JSON Lines.
     events = service.conn.execute('''SELECT id, idempotency_key, accepted_at, octet_length(raw_payload) AS bytes,
         encode(sha256(raw_payload), 'hex') AS digest FROM events''').fetchall()
     deliveries = service.conn.execute('SELECT * FROM deliveries ORDER BY endpoint_id').fetchall()

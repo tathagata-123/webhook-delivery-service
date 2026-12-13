@@ -1,10 +1,10 @@
-# Reproducing the six evaluations
+# Webhook delivery experiments
 
-Campaign **`revalidation-ba0809e-GgBL4TqF`** measured clean revision `ba0809e5e12a6d1594095047c81ea758ebc06b42`, tree `4ee13c4b753033a064ef5ec301d1bd4a4d28b75f`. The [project overview](../README.md) summarizes the results. All five policy comparisons used this corrected source in both arms.
+The [project overview](../README.md) reports one local benchmark of clean revision `ba0809e5e12a6d1594095047c81ea758ebc06b42`, tree `4ee13c4b753033a064ef5ec301d1bd4a4d28b75f`. Both sides of each comparison used this source. The [older results in Git](#historical-results) used different source revisions.
 
-## Run from the repository root
+## Reproduce a run
 
-Use host Python 3.9+ and a local Docker Compose v2+ engine. For the exact revision use a clean checkout at the measured SHA. No installed database or existing fixture is needed. Create a fresh, Docker-shareable output root. Keep the printed path. Never reuse an output folder. The quick command is optional and checks functionality only. The benchmark command reproduces the formal campaign.
+Use Python 3.9+, Git and Docker Compose v2+ at the repository root. To reproduce the measured code, use a clean checkout of the revision above. Each invocation needs a new absolute output path accessible to Docker. Quick mode checks functionality. Benchmark mode runs three matched trials per policy.
 
 ```sh
 ROOT=$(mktemp -d /tmp/webhook-evaluation-XXXXXXXX)
@@ -14,72 +14,66 @@ python3 experiments/run.py --experiment all --mode quick --trials 1 --seed 20261
 python3 experiments/run.py --experiment all --mode benchmark --trials 3 --seed 20261202 --timeout 7200 --output "$ROOT/benchmark"
 ```
 
-To evaluate a group independently, use its own fresh path. These are full benchmark settings. The ingestion and crash scenarios execute once per invocation. Trial count controls comparative arms.
+For one group, replace `all` with `ingestion`, `crash`, `scheduling`, `overload`, `isolation` or `circuits` and change the output path. Ingestion and crash run once per invocation.
 
-```sh
-python3 experiments/run.py --experiment ingestion --mode benchmark --trials 3 --seed 20261202 --timeout 7200 --output "$ROOT/ingestion"
-python3 experiments/run.py --experiment crash --mode benchmark --trials 3 --seed 20261202 --timeout 7200 --output "$ROOT/crash"
-python3 experiments/run.py --experiment scheduling --mode benchmark --trials 3 --seed 20261202 --timeout 7200 --output "$ROOT/scheduling"
-python3 experiments/run.py --experiment overload --mode benchmark --trials 3 --seed 20261202 --timeout 7200 --output "$ROOT/overload"
-python3 experiments/run.py --experiment isolation --mode benchmark --trials 3 --seed 20261202 --timeout 7200 --output "$ROOT/isolation"
-python3 experiments/run.py --experiment circuits --mode benchmark --trials 3 --seed 20261202 --timeout 7200 --output "$ROOT/circuits"
-```
+[The launcher](run.py) provisions a private Compose project with a dedicated image tag, PostgreSQL volume and temporary credentials. It publishes no ports. Each lab case starts separate API, receiver and dispatcher processes against fresh sender and receiver databases. The dispatcher holds its own advisory lock. The lab configures receiver faults through SQL. Project teardown leaves the output files on the host.
 
-[The launcher](run.py) creates a random Compose project, a unique lab image tag, private PostgreSQL volume and tmpfs credentials. It publishes no ports. A new sender/receiver database pair with restricted runtime roles is provisioned per lab trial. The API, receiver and dispatcher are separate processes. The dispatcher uses its own advisory-lock session. The observer configures faults through SQL. The launcher tears down its project and tag. Keep logs and any partial files on failure. The lab timeout defaults to 1,800 seconds, with a maximum of 7,200. Each drain has its own 180-second limit and the child process stop wait is 12 seconds.
+The lab timeout defaults to 1,800 seconds and permits up to 7,200. Each drain has a 180-second limit. Each child has 12 seconds to exit. A failed run can leave partial traces and diagnostics.
 
-## Campaign record
+## Benchmark conditions
 
-The single **`benchmark/`** invocation completed in 286 seconds with all six groups, 39 focused test cases, 37 lab traces and 15 matched pairs. The five comparisons were FIFO versus fair, free versus bounded backlog, tenant cap, endpoint cap and circuit breaker. All pairs qualified. Ingestion, crash scenarios, the bucket check and calibrations are separate observations. No quick, partial or historical run contributed data.
+The benchmark completed in 286 seconds with 39 focused test cases, 37 lab traces and 15 matched pairs. The original 84 outputs are archived separately from this repository. The SHA-256 of their `raw.sha256` manifest is `5de95ee8611b1d457332987e6214e7acd88dfa5d10b550e3c6b3f57a1ad6efa7`. New runs record the source commit, working tree status, options and host in `host.json`.
 
-The external evidence directory is `webhook-delivery-service-six.evidence/revalidation-ba0809e-GgBL4TqF/`, alongside the worktree. From there, verify all 84 original output files with `shasum -a 256 -c raw.sha256`. The manifest SHA-256 is `5de95ee8611b1d457332987e6214e7acd88dfa5d10b550e3c6b3f57a1ad6efa7`. See `commands.md`, `benchmark.log`, `benchmark/host.json` and `source.sha256` for provenance. The [historical audit](AUDIT.md) covers earlier campaigns and the excluded shutdown timeout.
+- **Host.** Docker Desktop on Apple M4, 10 logical CPUs and 16 GiB RAM. The lab had 4 CPUs and 2 GiB, PostgreSQL 2 CPUs and 1 GiB. Python 3.12.12 used the [pinned dependencies](../requirements.txt). PostgreSQL 17.7 ran with fsync, synchronous commit, full-page writes and checksums enabled.
+- **Workload.** [The generator](workload.py) uses 256-byte typed JSON, one destination per lab event and seeded payloads and retry jitter. Preloaded comparisons queue 240 slow then 80 healthy events (48 and 16 in quick mode). Release follows readiness with no warm-up. Timing, UUIDs, calibration and completion order can vary.
+- **Defaults.** FIFO, eight workers, both concurrency caps eight, circuits disabled, threshold four, cooldown one second, lease 15 seconds, 20 claims, start horizon 300 seconds, retry base/cap 0.1/1 second and poll interval 10 ms. Rate, burst and both backlog limits are 100,000 unless specified. Focused tests use their own quotas.
+- **Pairing.** Both arms use seed 20261202 plus the trial index. The baseline runs first in trials 0 and 2, second in trial 1. Ordered offers, payload digests, relative due times, sent flags, delays, quotas and settings must match outside the policy under test. Only complete pairs with valid traces contribute to the comparison.
 
-Independent Python checks used only the standard library. They reconstructed payloads and offer schedules, checked actual release order, joined receipts to attempts and receiver records, and replayed pending futures and breaker transitions. Recalculation matched all 1,830 case fields, 259 aggregate differences and the rendered summary. See `reconcile.log`, `recompute.log`, `alignment.log`, `intake.log`, `scheduler.json` and the unrounded `formal.json`.
+## Workloads
 
-Docker Desktop on Apple M4 with 10 logical CPUs and 16 GiB host RAM. Lab limits were 4 CPUs and 2 GiB, PostgreSQL 2 CPUs and 1 GiB. See `limits.log` and `environment.log`. Python 3.12.12, [pinned dependencies](../requirements.txt), PostgreSQL 17.7, fsync, synchronous commit, full-page writes and checksums enabled. No warm-up. Readiness precedes release. Each of the 37 labs used a distinct pair of initially empty databases.
+### 1. Atomic fan-out
 
-[Workload generation](workload.py) uses 256-byte typed JSON, one destination per event in the lab, seeded payloads and retry jitter. Quick preloads 48 slow then 16 healthy events. Benchmark preloads 240 then 80. Each pair uses the same seed in both arms, starting at 20261202 and adding the trial index. The three orders are baseline first, comparison first, baseline first. UUIDs, calibration rates, OS timing, preload duration and completion order can vary.
+[Concurrent publishers](../tests/test_intake.py) wait on the same admission guard in separate database sessions. They submit identical bodies or bodies differing by a trailing newline. The tests check receipt ordering, exact and wildcard routing, later subscription changes and the token debit. Two failures interrupt fan-out before the second delivery and after the debit. [Routing tests](../tests/test_subscriptions.py) also check stored bytes for four event types and eight deliveries. See `ingestion.txt` and the eight snapshots in `ingestion.jsonl`.
 
-Lab defaults are FIFO, eight workers, both concurrency caps eight, circuits disabled, threshold four, cooldown one second, lease 15 seconds, 20 claims, start horizon 300 seconds, retry base/cap 0.1/1 second and poll 10 ms. Tenant rate, burst, tenant backlog and global backlog are 100,000 unless changed below. Focused pytest fixtures have their own small quotas. See `sender` → `dispatcher_ready.settings`, `quotas` and `faults` for each arm.
+### 2. Crash recovery and lost replies
 
-## Six questions and their evidence
+In `crash.raw.json.gz`, one worker holds a two-second lease. The receiver gates the reply after commit. The lab kills the dispatcher, releases the gate and restarts the dispatcher. Compare `before_kill` and `committed` with the attempt, inbox and business records for that delivery.
 
-Bare trial filenames below refer to `benchmark/`. Trial indices run from 0 to 2. Braces list the arm names to substitute, for example `scheduling-1-fair.raw.json.gz`.
+In `lost-reply.raw.json.gz` and `dead-with-effect.raw.json.gz`, the receiver delays the first reply for six seconds after commit. The sender has a five-second read timeout. The latter case allows only one claim with a one-second lease, so the late result must leave the terminal state intact.
 
-### 1. Does one key admit a complete fan-out?
+### 3. Tenant scheduling
 
-[Two requests](../tests/test_intake.py) wait on the same guard from distinct PostgreSQL backends. Compare identical bytes with a trailing-newline difference. Match each 202 receipt to the event digest, ordered delivery IDs and exact plus wildcard endpoints. Check the 409 conflict, excluded nonmatch, later subscription and single debit. Inject failure before inserting a second delivery and after updating the token balance. Neither case should leave any event, delivery or quota change. [Routing](../tests/test_subscriptions.py) also checks four event types, eight deliveries and exact stored bytes. See `ingestion.txt` and the eight snapshots in `ingestion.jsonl`.
+`scheduling-{trial}-{fifo,fair}.raw.json.gz` compares FIFO with round-robin. Alpha and Beta delay headers by 60 and 5 ms respectively. Both caps stay at eight. Compare first selection, p95 claim wait, success latency and throughput. [Scheduling tests](../tests/test_scheduling.py) cover wraparound, idle tenants and retries.
 
-### 2. What survives a dispatcher crash?
+### 4. Overload and rate limits
 
-One worker, two-second lease. Block the first reply after the receiver commits. Join `before_kill`, `committed`, `attempts`, `arrivals`, `inbox` and `business` in `crash.raw.json.gz`. Verify SIGKILL exit, gate release, restart, expiry, reclaim and one mutation for a stable identity. `lost-reply.raw.json.gz` and `dead-with-effect.raw.json.gz` configure a six-second first post-commit delay against a five-second read timeout. Only the sender's elapsed call is observed. The exhausted-budget case permits one claim with a one-second lease. The stale result must leave the already dead state intact.
+`capacity-{trial}.raw.json.gz` measures 64 preloaded jobs with four workers and a 60 ms delay. Each `overload-{trial}-{free,bounded}.raw.json.gz` pair replays one schedule at 0.5×, 2× and 0.5× that rate for four seconds per stage (two in quick mode). Each stage rounds the offer count down. Tenants alternate except for a 4:1 Alpha skew during overload. Eight publishers allow 16 pending requests.
 
-### 3. Does Beta wait behind Alpha?
+The bounded arm limits outstanding deliveries to 12 per tenant and 18 globally. Both limits are nonbinding in the free arm. Rate tokens stay nonbinding. Compare refusals alongside latency because admission changes which events reach the queue.
 
-`scheduling-{trial}-{fifo,fair}.raw.json.gz` uses Alpha and Beta header delays of 60 and 5 ms. Leave both caps at eight. Compare each tenant's time to first selection, p95 first-claim wait, p95 success latency and whole-window throughput. [Held futures](../tests/test_scheduling.py) also exercise wrap, skipping idle tenants and retries.
+`overload.jsonl` records simultaneous last-slot races. `bucket.raw.json.gz` isolates rate admission with a two-token burst and one token/s refill. It records the balance and refill time through exhaustion, rejection, a duplicate 202 and refill.
 
-### 4. What does the service refuse under load?
+### 5. Slow destinations
 
-`capacity-{trial}.raw.json.gz` measures 64 preloaded jobs with four workers and 60 ms delay. The pair replays one relative-time plan at 0.5×, 2× and 0.5× that rate for four seconds each in benchmark mode, two in quick. Round the offer count down in each stage. Tenants alternate except for 4:1 Alpha skew in the middle. Eight publishers allow 16 pending requests. Compare `overload-{trial}-{free,bounded}.raw.json.gz` with nonbinding limits versus 12 outstanding per tenant and 18 globally. Tokens stay nonbinding. Compare offered work and rejection reasons first. Admission changes which events can contribute to accepted-work latency.
+With FIFO and 60/5 ms delays, reduce one cap from eight to two. `tenant-{trial}-{free,capped}.raw.json.gz` separates slow Alpha from healthy Beta. `endpoint-{trial}-{free,capped}.raw.json.gz` puts both endpoints under Alpha and measures `alpha.fast` separately. [Expiry tests](../tests/test_dispatcher.py) in `isolation.txt` check that an expired lease cannot free a running worker or permit overlapping calls for the same delivery.
 
-Use `overload.jsonl` for the simultaneous last-slot races. In `bucket.raw.json.gz`, two tokens and one token/s isolate rate admission. Compare `last_refill` and `token_balance` through exhaustion, rejection, an unchanged duplicate receipt and refill. The duplicate 202 adds no logical event.
+### 6. Endpoint outage
 
-### 5. Can a slow destination occupy every slot?
+`circuits-{trial}-{off,on}.raw.json.gz` compares the breaker disabled and enabled during a 2.5-second Alpha outage. Both arms delay headers by 100 ms for Alpha and 5 ms for Beta. PostgreSQL sets `outage_start` at release. Verified 503s use `outage_start ≤ decided_at < outage_end`, before business processing and header delay. The [dispatcher tests](../tests/test_dispatcher.py) in `circuits.txt` cover older results, submission failures, stale probes and uncertain commits.
 
-With FIFO and the same 60/5 ms delays, reduce one cap from eight to two. `tenant-{trial}-{free,capped}.raw.json.gz` separates slow Alpha from healthy Beta. `endpoint-{trial}-{free,capped}.raw.json.gz` puts both endpoints under Alpha and measures `alpha.fast` separately. Compare healthy p95, total throughput and busy and idle slot-seconds. `isolation.txt` records [expiry cases](../tests/test_dispatcher.py) under both policies with and without spare endpoint capacity. Expiry cannot release an occupied future or allow its delivery ID to overlap.
+## Benchmark results
 
-### 6. What does an outage cost?
+All 11,606 planned offers reached the API. Publishers received 11,094 HTTP 202s including one duplicate, 469 HTTP 429s and 43 HTTP 503s. The outage counts below measure a separate stream of requests from dispatcher to receiver.
 
-`circuits-{trial}-{off,on}.raw.json.gz` compares an uninterrupted 2.5-second pre-business Alpha outage with the breaker disabled and enabled. Both arms use 100/5 ms header delays. PostgreSQL sets `outage_start` at release. Use `outage_start ≤ decided_at < outage_end` for verified 503s, before the header delay. Check actual call durations separately. Observe the threshold, older settlements, complete drain and one probe per cooldown. The [dispatcher cases](../tests/test_dispatcher.py) in `circuits.txt` cover old results, failed submission, stale probes and uncertain commits.
+Of 11,093 logical deliveries, 11,092 succeeded and the one-claim case ended dead. None were censored or unclaimed. The 37 traces recorded 11,647 claims, 11,647 outbound calls, 11,646 worker results and 11,647 verified arrivals. The killed worker never returned a result. The receiver committed 11,093 inbox keys and 11,093 effects.
 
-## Reconciled results
+**Admission.** The duplicate race returned 202/202 for matching bytes and 202/409 for differing bytes. Each race admitted one event, two destinations and one debit. Both injected failures left zero event and delivery rows and unchanged balances.
 
-Across all 37 lab traces, including calibration and fault cases, the generator sent all 11,606 offers. Publishers received 11,094 HTTP 202s including one duplicate, 469 HTTP 429s and 43 HTTP 503s. The receiver-side outage 503s below count a different request stream.
+**Recovery.** The dispatcher exited with SIGKILL before the receiver released the first reply. Claim 2 for the same delivery started 0.030787 s after lease expiry and succeeded 1.653779 s after restart release. Two verified arrivals produced one inbox key and one effect. The sender timed out after 5.004 s in each delayed-reply case. Only the case with remaining budget retried.
 
-Of 11,093 logical deliveries, 11,092 succeeded and the deliberate one-claim case ended dead. None were censored or unclaimed. There were 11,647 claims, 11,647 outbound calls, 11,646 worker results and 11,647 verified arrivals. The worker killed in the crash case returned no result. The receiver committed 11,093 inbox keys and 11,093 effects. These totals describe the inventory. Performance comparisons use individual arms.
+### Policy comparisons
 
-The duplicate race returned 202/202 for matching bytes and 202/409 for differing bytes. Each admitted one event, two destinations and one debit. Both injected failures left zero rows and unchanged balances. In the crash case, delivery `42f7d428-6b1b-4853-945c-d569dfc48c49` reached the post-commit gate under claim 1. The dispatcher exited with −9 before gate release. Claim 2 started 0.030787 s after lease expiry and succeeded 1.653779 s after the restart release. Two verified arrivals produced one inbox key and one effect. The sender timed out after 5.004 s in each delayed-reply case. Only the case with remaining budget retried.
-
-Each row shows the median of three trial values per arm. The final column summarizes **within-pair** differences, which can differ from subtraction of the displayed medians. Times are seconds and rates are successes/s. Values are rounded once after aggregation. See `pairs.json` for individual arms and `formal.json` at the campaign root for additional rates, slot integrals and per-pair percentages.
+Each arm shows the median of three trials. The last column shows the median and range of **within-pair** differences (comparison minus baseline). These can differ from the difference of the displayed medians. Percentage reductions use `100 × (baseline − comparison) / baseline` within each pair with a positive baseline. Times are seconds and throughput is successes/s. Values are rounded once after aggregation. Individual arms are in `pairs.json`.
 
 | Comparison and metric | Baseline | Comparison | Median difference [min, max] |
 |---|---:|---:|---:|
@@ -123,13 +117,13 @@ Sample starts were at least 50 ms apart. Arm medians ranged from 74.0 to 76.9 ms
 
 **Circuits.** Each arm completed 240 Alpha and 80 Beta deliveries. Distinct Alpha IDs hit were 176 → 10, 176 → 10 and 168 → 12. Each hit ID had one outage failure. The median paired reduction in verified failures per logical Alpha delivery was 94.3% (92.9–94.3%). The dispatcher observed release 9.6–14.6 ms after the SQL timestamp. Median call times by arm were 104–107 ms for Alpha and 7 ms for Beta, including HTTP and receiver processing. Each enabled arm ignored 4–6 older settlements while OPEN. After cooldown and drain it issued one probe at a time, returning 503, 503 and 204. The last probe closed the circuit in 115–121 ms. The breaker reduced failed traffic and Beta latency while delaying recovery detection and lowering throughput.
 
-## Scheduler verification
+### Scheduler checks
 
-All 37 final dispatcher stops completed within the existing 12-second wait. Each trace ended with `dispatcher_done` at zero pending and a separate `stopped` timestamp after the child exited. The intentional SIGKILL preceded a successful restart. All 11,647 calls followed future registration, including all nine probes after the transition to HALF_OPEN. Scheduler replay also confirmed 5,952 oldest eligible selections in the preloaded scheduling, cap and calibration cases.
+All 37 final dispatcher stops completed within 12 seconds. Each trace recorded `dispatcher_done` with zero pending futures and a separate `stopped` timestamp after child exit. All 11,647 calls followed registration, including nine probes after the transition to HALF_OPEN. The preloaded scheduling, cap and calibration traces confirmed 5,952 selections of the oldest eligible delivery.
 
-A separate live project replayed both Phase 10 faults on a verified export of the measured commit. The test sent SIGTERM before and during a staged wait lock, then tested the scheduler’s native sleep. Each child exited with code 0 and a new session acquired the advisory lock. The submission test forced a real executor’s second thread to fail at startup after enqueue. The accepted worker returned 204. The rejected probe had zero verified arrivals, inbox rows or effects. Its circuit stayed OPEN and its first claim remained leased for recovery. See `regression/livecheck.log`.
+Separate fault tests exercised [SIGTERM during idle polling](../tests/test_dispatcher.py) and [thread startup failure after enqueue](../tests/test_receiver.py). Each idle child exited with code 0 and released the advisory lock. In the submission test the registered worker returned 204. The rejected probe produced zero arrivals, inbox rows or effects. Its circuit stayed OPEN and its first claim remained leased for recovery.
 
-The isolated suite passed 131 tests. Additional injections covered signals during drain and before lab release, failed registrations and successful probe ordering. See `regression/smoke.log`, `regression/scheduler/` and `regression/run-extra.log`. These cases exercise specific interleavings. Shutdown can still wait for the poll interval and in-flight HTTP. Three local trial pairs per policy cannot establish production throughput or isolate a speed change caused by the fixes.
+These tests cover specific interleavings. In-flight HTTP and polling can delay shutdown. Three local trials per policy cannot establish production capacity or isolate the performance impact of scheduler changes.
 
 ## Reading raw data
 
@@ -148,6 +142,24 @@ Each completed lab case has a compressed `.raw.json.gz` observation written befo
 | `outage_503`, `distinct_hit`, `amplification` | Verified Alpha failures in the SQL interval, unique delivery IDs among them, and failures divided by **all** logical Alpha deliveries, including those suppressed throughout the outage. |
 | `release_lag_s`, `detection_s`, `probe_closure_s` | Database time from release to dispatcher trigger, then separately from outage cutoff to first successful post-cutoff Alpha settlement with committed history. Attempt `finished_at` is a pre-commit proxy. Probe duration uses monotonic HALF_OPEN to CLOSED transitions. |
 
-Require identical ordered offers, digests, relative due times, sent flags, seeds, delays, quotas and effective settings outside the intended change. Compare the same baseline and comparison roles even when execution reverses. Compute comparison minus baseline per pair, then median and observed range of paired differences. A relative reduction is `100 × (baseline − comparison) / baseline` only for a positive baseline. Require three complete matched pairs with alternating order for a comparative claim. An absent value is never zero. Do not pool trials or infer an effect from differing workloads, missing evidence or a failed correctness check.
+## Historical results
 
-The archived [quick](results/quick/host.json) and [benchmark](results/benchmark/host.json) records both identify dirty revision `1303268`. They used different cohorts, fault schedules and recovery timing. [Historical audit notes](AUDIT.md) identify the old artifacts. Neither campaign contributes measurements here.
+### Earlier scheduler benchmark
+
+An earlier benchmark measured clean revision `aafde80e8f2d4ebc0af7f85cc37039a3bbebb2b3`. Its initial invocation exceeded the 12-second dispatcher exit wait in `overload-0-free`. All 626 deliveries had succeeded and no futures remained, but there was no `dispatcher_done` record or bounded partner. The cause remains unknown because no child stack was captured. The entire invocation was excluded.
+
+The repeat on unchanged source completed all 15 pairs. The medians below come only from that repeat. Revision `8717ca82ff0885e30cbfeeadefbd110a1c56112f` contains the original report. The separate 152-file manifest covers both invocations and a quick check (SHA-256 `b25d09e9a31a5d76aaa2c971fd8c43866f2f08b892b47ee9ebbcb571b83cd31d`).
+
+| Comparison | Historical median |
+|---|---:|
+| FIFO → fair, Beta success p95 | 3.048 → 1.496 s |
+| Free → bounded, sampled backlog peak | 193 → 18 |
+| Tenant cap 8 → 2, Beta success p95 | 2.989 → 1.149 s |
+| Endpoint cap 8 → 2, fast sibling success p95 | 2.997 → 1.149 s |
+| Breaker off → on, verified outage 503s per 240 Alpha deliveries | 176 → 13 |
+
+Two corrections apply to the original report. Fair Alpha throughput rounds to **110.83 successes/s** from 240 / 2.165383. Median time from the last publisher start to final future removal or expiry was **1.551 → 0.087 s**. Time to `dispatcher_done` was **1.585 → 0.122 s**. Neither interval measures process exit.
+
+### Archived runs in Git
+
+The [quick summary](results/quick/SUMMARY.md) and [benchmark summary](results/benchmark/SUMMARY.md) describe an older implementation. Both [quick](results/quick/host.json) and [benchmark](results/benchmark/host.json) host records identify `130326831371eb10ce8972b8d29d714ca881a925` with `dirty: true`, so the commit alone cannot reconstruct the exact code. The original CSVs, JSON, summaries and transcripts retain their historical test counts, workloads and timing definitions. Neither archive contributes to the benchmark above.
