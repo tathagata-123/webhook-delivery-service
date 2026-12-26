@@ -1,0 +1,35 @@
+{
+  "checks": {
+    "commits": true,
+    "fanout": true,
+    "pool": true,
+    "dispatch_off": true,
+    "initial_caps": true,
+    "initial_counters": true,
+    "preload": true,
+    "final_caps": true,
+    "final_counters": true,
+    "backlog": true,
+    "sampled": true
+  },
+  "metrics": {
+    "window_s": 0.3337738249974791,
+    "committed_events_per_s": 191.74661164782282,
+    "committed_count": 64,
+    "response_p50_ms": 18.76773799813236,
+    "response_p95_ms": 33.790101999329636,
+    "rejected_count": 0,
+    "lock_samples_count": 51,
+    "rejected_database_unavailable_count": 0,
+    "rejected_global_backlog_count": 0,
+    "rejected_server_saturated_count": 0,
+    "rejected_tenant_backlog_count": 0,
+    "rejected_tenant_rate_count": 0,
+    "api_lock_wait_observations_count": 3,
+    "api_lock_wait_peak_count": 1,
+    "api_lock_wait_samples_ratio": 0.058823529411764705,
+    "scheduler_lock_wait_observations_count": 0,
+    "scheduler_lock_wait_peak_count": 0,
+    "scheduler_lock_wait_samples_ratio": 0.0
+  }
+}

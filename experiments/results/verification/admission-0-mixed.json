@@ -1,0 +1,41 @@
+{
+  "checks": {
+    "commits": true,
+    "fanout": true,
+    "pool": true,
+    "initial_caps": true,
+    "initial_counters": true,
+    "preload": true,
+    "after_publish_caps": true,
+    "after_publish_counters": true,
+    "final_caps": true,
+    "final_counters": true,
+    "backlog": true,
+    "sampled": true,
+    "overlap": true,
+    "drained_once": true
+  },
+  "metrics": {
+    "window_s": 0.41694430699863005,
+    "committed_events_per_s": 153.4977188217377,
+    "committed_count": 64,
+    "response_p50_ms": 19.271563996881014,
+    "response_p95_ms": 50.44088200156693,
+    "rejected_count": 0,
+    "lock_samples_count": 66,
+    "rejected_database_unavailable_count": 0,
+    "rejected_global_backlog_count": 0,
+    "rejected_server_saturated_count": 0,
+    "rejected_tenant_backlog_count": 0,
+    "rejected_tenant_rate_count": 0,
+    "api_lock_wait_observations_count": 6,
+    "api_lock_wait_peak_count": 1,
+    "api_lock_wait_samples_ratio": 0.09090909090909091,
+    "scheduler_lock_wait_observations_count": 10,
+    "scheduler_lock_wait_peak_count": 1,
+    "scheduler_lock_wait_samples_ratio": 0.15151515151515152,
+    "settlements_during_publish_count": 33,
+    "settlements_during_publish_per_s": 79.1472612674585,
+    "drained_deliveries_per_s": 104.78061558611657
+  }
+}

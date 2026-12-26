@@ -1,0 +1,2458 @@
+{
+  "trials": [
+    {
+      "group": "circuits",
+      "trial": 0,
+      "order": [
+        "off",
+        "on"
+      ],
+      "contrast": [
+        "off",
+        "on"
+      ],
+      "matched": true,
+      "mismatch": [],
+      "included": true,
+      "baseline": {
+        "planned": 64,
+        "sent": 64,
+        "accepted": 64,
+        "misses": 0,
+        "rejected_429": 0,
+        "rejected_503": 0,
+        "other": 0,
+        "claims": 220,
+        "starts": 220,
+        "ends": 220,
+        "verified": 220,
+        "inbox": 64,
+        "effects": 64,
+        "n": 64,
+        "success": 64,
+        "dead": 0,
+        "censored": 0,
+        "unclaimed": 0,
+        "alpha.n": 48,
+        "alpha.success": 48,
+        "alpha.dead": 0,
+        "alpha.censored": 0,
+        "alpha.unclaimed": 0,
+        "alpha.latency_p95": 4.35937,
+        "alpha.wait_p95": 1.458823,
+        "alpha.release_wait_p95": 0.803581,
+        "alpha.completion_p95": 3.339431,
+        "beta.n": 16,
+        "beta.success": 16,
+        "beta.dead": 0,
+        "beta.censored": 0,
+        "beta.unclaimed": 0,
+        "beta.latency_p95": 1.543586,
+        "beta.wait_p95": 1.501653,
+        "beta.release_wait_p95": 0.9498,
+        "beta.completion_p95": 0.991733,
+        "measurement_s": 3.357476,
+        "throughput": 19.061938194048146,
+        "alpha.slow.peak": 8,
+        "alpha.slow.slot_s": 23.875545845006855,
+        "alpha.peak": 8,
+        "alpha.slot_s": 23.875545845006855,
+        "beta.fast.peak": 4,
+        "beta.fast.slot_s": 0.4767506640018837,
+        "beta.peak": 4,
+        "beta.slot_s": 0.4767506640018837,
+        "peak_workers": 8,
+        "slot_window_s": 3.3590572260000044,
+        "idle_slot_s": 2.5201612989912974,
+        "release_lag_s": 0.008931,
+        "outage_503": 156,
+        "distinct_hit": 48,
+        "amplification": 3.25,
+        "detection_s": 0.10802,
+        "probe_closure_s": null
+      },
+      "comparison": {
+        "planned": 64,
+        "sent": 64,
+        "accepted": 64,
+        "misses": 0,
+        "rejected_429": 0,
+        "rejected_503": 0,
+        "other": 0,
+        "claims": 76,
+        "starts": 76,
+        "ends": 76,
+        "verified": 76,
+        "inbox": 64,
+        "effects": 64,
+        "n": 64,
+        "success": 64,
+        "dead": 0,
+        "censored": 0,
+        "unclaimed": 0,
+        "alpha.n": 48,
+        "alpha.success": 48,
+        "alpha.dead": 0,
+        "alpha.censored": 0,
+        "alpha.unclaimed": 0,
+        "alpha.latency_p95": 5.434539,
+        "alpha.wait_p95": 4.720367,
+        "alpha.release_wait_p95": 4.03009,
+        "alpha.completion_p95": 4.393461,
+        "beta.n": 16,
+        "beta.success": 16,
+        "beta.dead": 0,
+        "beta.censored": 0,
+        "beta.unclaimed": 0,
+        "beta.latency_p95": 1.116514,
+        "beta.wait_p95": 1.067846,
+        "beta.release_wait_p95": 0.496679,
+        "beta.completion_p95": 0.530659,
+        "measurement_s": 4.398832,
+        "throughput": 14.549316727713176,
+        "alpha.slow.peak": 8,
+        "alpha.slow.slot_s": 7.705160416007857,
+        "alpha.peak": 8,
+        "alpha.slot_s": 7.705160416007857,
+        "beta.fast.peak": 6,
+        "beta.fast.slot_s": 1.0273199909934192,
+        "beta.peak": 6,
+        "beta.slot_s": 1.0273199909934192,
+        "peak_workers": 8,
+        "slot_window_s": 4.402852447001351,
+        "idle_slot_s": 26.49033916900953,
+        "release_lag_s": 0.009341,
+        "outage_503": 12,
+        "distinct_hit": 12,
+        "amplification": 0.25,
+        "detection_s": 1.052415,
+        "probe_closure_s": 0.11907508399963262,
+        "probes": 3
+      },
+      "difference": {
+        "planned": 0,
+        "sent": 0,
+        "accepted": 0,
+        "misses": 0,
+        "rejected_429": 0,
+        "rejected_503": 0,
+        "other": 0,
+        "claims": -144,
+        "starts": -144,
+        "ends": -144,
+        "verified": -144,
+        "inbox": 0,
+        "effects": 0,
+        "n": 0,
+        "success": 0,
+        "dead": 0,
+        "censored": 0,
+        "unclaimed": 0,
+        "alpha.n": 0,
+        "alpha.success": 0,
+        "alpha.dead": 0,
+        "alpha.censored": 0,
+        "alpha.unclaimed": 0,
+        "alpha.latency_p95": 1.0751689999999998,
+        "alpha.wait_p95": 3.2615440000000007,
+        "alpha.release_wait_p95": 3.2265090000000005,
+        "alpha.completion_p95": 1.0540300000000005,
+        "beta.n": 0,
+        "beta.success": 0,
+        "beta.dead": 0,
+        "beta.censored": 0,
+        "beta.unclaimed": 0,
+        "beta.latency_p95": -0.4270719999999999,
+        "beta.wait_p95": -0.43380699999999983,
+        "beta.release_wait_p95": -0.453121,
+        "beta.completion_p95": -0.461074,
+        "measurement_s": 1.0413559999999995,
+        "throughput": -4.51262146633497,
+        "alpha.slow.peak": 0,
+        "alpha.slow.slot_s": -16.170385428998998,
+        "alpha.peak": 0,
+        "alpha.slot_s": -16.170385428998998,
+        "beta.fast.peak": 2,
+        "beta.fast.slot_s": 0.5505693269915355,
+        "beta.peak": 2,
+        "beta.slot_s": 0.5505693269915355,
+        "peak_workers": 0,
+        "slot_window_s": 1.0437952210013464,
+        "idle_slot_s": 23.970177870018233,
+        "release_lag_s": 0.00041000000000000064,
+        "outage_503": -144,
+        "distinct_hit": -36,
+        "amplification": -3.0,
+        "detection_s": 0.9443950000000001
+      }
+    },
+    {
+      "group": "endpoint",
+      "trial": 0,
+      "order": [
+        "free",
+        "capped"
+      ],
+      "contrast": [
+        "free",
+        "capped"
+      ],
+      "matched": true,
+      "mismatch": [],
+      "included": true,
+      "baseline": {
+        "planned": 64,
+        "sent": 64,
+        "accepted": 64,
+        "misses": 0,
+        "rejected_429": 0,
+        "rejected_503": 0,
+        "other": 0,
+        "claims": 64,
+        "starts": 64,
+        "ends": 64,
+        "verified": 64,
+        "inbox": 64,
+        "effects": 64,
+        "n": 64,
+        "success": 64,
+        "dead": 0,
+        "censored": 0,
+        "unclaimed": 0,
+        "alpha.n": 64,
+        "alpha.success": 64,
+        "alpha.dead": 0,
+        "alpha.censored": 0,
+        "alpha.unclaimed": 0,
+        "alpha.latency_p95": 1.26138,
+        "alpha.wait_p95": 1.204078,
+        "alpha.release_wait_p95": 0.61466,
+        "alpha.completion_p95": 0.651132,
+        "alpha.slow.n": 48,
+        "alpha.slow.success": 48,
+        "alpha.slow.dead": 0,
+        "alpha.slow.censored": 0,
+        "alpha.slow.unclaimed": 0,
+        "alpha.slow.latency_p95": 1.269368,
+        "alpha.slow.wait_p95": 1.18613,
+        "alpha.slow.release_wait_p95": 0.502787,
+        "alpha.slow.completion_p95": 0.592361,
+        "alpha.fast.n": 16,
+        "alpha.fast.success": 16,
+        "alpha.fast.dead": 0,
+        "alpha.fast.censored": 0,
+        "alpha.fast.unclaimed": 0,
+        "alpha.fast.latency_p95": 1.240197,
+        "alpha.fast.wait_p95": 1.210942,
+        "alpha.fast.release_wait_p95": 0.633483,
+        "alpha.fast.completion_p95": 0.658298,
+        "measurement_s": 0.658298,
+        "throughput": 97.22040777884787,
+        "alpha.slow.peak": 8,
+        "alpha.slow.slot_s": 4.078274161005538,
+        "alpha.peak": 8,
+        "alpha.slot_s": 4.546499157004291,
+        "alpha.fast.peak": 8,
+        "alpha.fast.slot_s": 0.468224995998753,
+        "peak_workers": 8,
+        "slot_window_s": 0.6601501679979265,
+        "idle_slot_s": 0.7347021869791206
+      },
+      "comparison": {
+        "planned": 64,
+        "sent": 64,
+        "accepted": 64,
+        "misses": 0,
+        "rejected_429": 0,
+        "rejected_503": 0,
+        "other": 0,
+        "claims": 64,
+        "starts": 64,
+        "ends": 64,
+        "verified": 64,
+        "inbox": 64,
+        "effects": 64,
+        "n": 64,
+        "success": 64,
+        "dead": 0,
+        "censored": 0,
+        "unclaimed": 0,
+        "alpha.n": 64,
+        "alpha.success": 64,
+        "alpha.dead": 0,
+        "alpha.censored": 0,
+        "alpha.unclaimed": 0,
+        "alpha.latency_p95": 2.709451,
+        "alpha.wait_p95": 2.639248,
+        "alpha.release_wait_p95": 1.837673,
+        "alpha.completion_p95": 1.910208,
+        "alpha.fast.n": 16,
+        "alpha.fast.success": 16,
+        "alpha.fast.dead": 0,
+        "alpha.fast.censored": 0,
+        "alpha.fast.unclaimed": 0,
+        "alpha.fast.latency_p95": 1.101937,
+        "alpha.fast.wait_p95": 1.087968,
+        "alpha.fast.release_wait_p95": 0.403215,
+        "alpha.fast.completion_p95": 0.417184,
+        "alpha.slow.n": 48,
+        "alpha.slow.success": 48,
+        "alpha.slow.dead": 0,
+        "alpha.slow.censored": 0,
+        "alpha.slow.unclaimed": 0,
+        "alpha.slow.latency_p95": 2.711783,
+        "alpha.slow.wait_p95": 2.639292,
+        "alpha.slow.release_wait_p95": 1.845804,
+        "alpha.slow.completion_p95": 1.915963,
+        "measurement_s": 1.989642,
+        "throughput": 32.16659077361656,
+        "alpha.slow.peak": 2,
+        "alpha.slow.slot_s": 3.5952439390057407,
+        "alpha.peak": 4,
+        "alpha.slot_s": 4.0676301769963175,
+        "alpha.fast.peak": 2,
+        "alpha.fast.slot_s": 0.4723862379905768,
+        "peak_workers": 4,
+        "slot_window_s": 1.9926020159982727,
+        "idle_slot_s": 11.873185950989864
+      },
+      "difference": {
+        "planned": 0,
+        "sent": 0,
+        "accepted": 0,
+        "misses": 0,
+        "rejected_429": 0,
+        "rejected_503": 0,
+        "other": 0,
+        "claims": 0,
+        "starts": 0,
+        "ends": 0,
+        "verified": 0,
+        "inbox": 0,
+        "effects": 0,
+        "n": 0,
+        "success": 0,
+        "dead": 0,
+        "censored": 0,
+        "unclaimed": 0,
+        "alpha.n": 0,
+        "alpha.success": 0,
+        "alpha.dead": 0,
+        "alpha.censored": 0,
+        "alpha.unclaimed": 0,
+        "alpha.latency_p95": 1.448071,
+        "alpha.wait_p95": 1.4351699999999998,
+        "alpha.release_wait_p95": 1.223013,
+        "alpha.completion_p95": 1.2590759999999999,
+        "alpha.slow.n": 0,
+        "alpha.slow.success": 0,
+        "alpha.slow.dead": 0,
+        "alpha.slow.censored": 0,
+        "alpha.slow.unclaimed": 0,
+        "alpha.slow.latency_p95": 1.442415,
+        "alpha.slow.wait_p95": 1.4531620000000003,
+        "alpha.slow.release_wait_p95": 1.3430170000000001,
+        "alpha.slow.completion_p95": 1.3236020000000002,
+        "alpha.fast.n": 0,
+        "alpha.fast.success": 0,
+        "alpha.fast.dead": 0,
+        "alpha.fast.censored": 0,
+        "alpha.fast.unclaimed": 0,
+        "alpha.fast.latency_p95": -0.13826000000000005,
+        "alpha.fast.wait_p95": -0.12297399999999992,
+        "alpha.fast.release_wait_p95": -0.23026800000000003,
+        "alpha.fast.completion_p95": -0.24111400000000005,
+        "measurement_s": 1.3313439999999999,
+        "throughput": -65.05381700523131,
+        "alpha.slow.peak": -6,
+        "alpha.slow.slot_s": -0.4830302219997975,
+        "alpha.peak": -4,
+        "alpha.slot_s": -0.47886898000797373,
+        "alpha.fast.peak": -6,
+        "alpha.fast.slot_s": 0.004161241991823772,
+        "peak_workers": -4,
+        "slot_window_s": 1.3324518480003462,
+        "idle_slot_s": 11.138483764010743
+      }
+    },
+    {
+      "group": "overload",
+      "trial": 0,
+      "order": [
+        "free",
+        "bounded"
+      ],
+      "contrast": [
+        "free",
+        "bounded"
+      ],
+      "matched": true,
+      "mismatch": [],
+      "included": true,
+      "baseline": {
+        "planned": 276,
+        "sent": 276,
+        "accepted": 276,
+        "misses": 0,
+        "rejected_429": 0,
+        "rejected_503": 0,
+        "other": 0,
+        "claims": 276,
+        "starts": 276,
+        "ends": 276,
+        "verified": 276,
+        "inbox": 276,
+        "effects": 276,
+        "n": 276,
+        "success": 276,
+        "dead": 0,
+        "censored": 0,
+        "unclaimed": 0,
+        "alpha.n": 193,
+        "alpha.success": 193,
+        "alpha.dead": 0,
+        "alpha.censored": 0,
+        "alpha.unclaimed": 0,
+        "alpha.latency_p95": 2.08209,
+        "alpha.wait_p95": 2.007025,
+        "beta.n": 83,
+        "beta.success": 83,
+        "beta.dead": 0,
+        "beta.censored": 0,
+        "beta.unclaimed": 0,
+        "beta.latency_p95": 2.05765,
+        "beta.wait_p95": 1.988222,
+        "measurement_s": 6.975881,
+        "throughput": 39.56489510070484,
+        "beta.experiment.peak": 2,
+        "beta.experiment.slot_s": 6.487470883999777,
+        "beta.peak": 2,
+        "beta.slot_s": 6.487470883999777,
+        "alpha.experiment.peak": 4,
+        "alpha.experiment.slot_s": 15.33680338799968,
+        "alpha.peak": 4,
+        "alpha.slot_s": 15.33680338799968,
+        "peak_workers": 4,
+        "slot_window_s": 6.977834186000109,
+        "idle_slot_s": 6.08706247200098,
+        "recovery_s": null,
+        "pre_peak": 3,
+        "drain_s": 1.0304944829986198,
+        "peak_backlog": 97,
+        "lateness_p95": 0.002325595502043143,
+        "lateness_max": 0.004275514998880681,
+        "alpha.peak_backlog": 78,
+        "beta.peak_backlog": 25
+      },
+      "comparison": {
+        "planned": 276,
+        "sent": 276,
+        "accepted": 194,
+        "misses": 0,
+        "rejected_429": 77,
+        "rejected_503": 5,
+        "other": 0,
+        "claims": 194,
+        "starts": 194,
+        "ends": 194,
+        "verified": 194,
+        "inbox": 194,
+        "effects": 194,
+        "tenant_backlog": 77,
+        "global_backlog": 5,
+        "n": 194,
+        "success": 194,
+        "dead": 0,
+        "censored": 0,
+        "unclaimed": 0,
+        "alpha.n": 116,
+        "alpha.success": 116,
+        "alpha.dead": 0,
+        "alpha.censored": 0,
+        "alpha.unclaimed": 0,
+        "alpha.latency_p95": 0.461057,
+        "alpha.wait_p95": 0.377593,
+        "beta.n": 78,
+        "beta.success": 78,
+        "beta.dead": 0,
+        "beta.censored": 0,
+        "beta.unclaimed": 0,
+        "beta.latency_p95": 0.465751,
+        "beta.wait_p95": 0.373201,
+        "measurement_s": 6.027767,
+        "throughput": 32.18438934351643,
+        "beta.experiment.peak": 3,
+        "beta.experiment.slot_s": 6.047799047035369,
+        "beta.peak": 3,
+        "beta.slot_s": 6.047799047035369,
+        "alpha.experiment.peak": 4,
+        "alpha.experiment.slot_s": 9.298550184001215,
+        "alpha.peak": 4,
+        "alpha.slot_s": 9.298550184001215,
+        "peak_workers": 4,
+        "slot_window_s": 6.030737990997295,
+        "idle_slot_s": 8.776602732952597,
+        "recovery_s": 0.6924837429978652,
+        "pre_peak": 2,
+        "drain_s": 0.08331209799871431,
+        "peak_backlog": 18,
+        "lateness_p95": 0.002117716248903889,
+        "lateness_max": 0.012558667000121204,
+        "alpha.peak_backlog": 12,
+        "beta.peak_backlog": 6
+      },
+      "difference": {
+        "planned": 0,
+        "sent": 0,
+        "accepted": -82,
+        "misses": 0,
+        "rejected_429": 77,
+        "rejected_503": 5,
+        "other": 0,
+        "claims": -82,
+        "starts": -82,
+        "ends": -82,
+        "verified": -82,
+        "inbox": -82,
+        "effects": -82,
+        "n": -82,
+        "success": -82,
+        "dead": 0,
+        "censored": 0,
+        "unclaimed": 0,
+        "alpha.n": -77,
+        "alpha.success": -77,
+        "alpha.dead": 0,
+        "alpha.censored": 0,
+        "alpha.unclaimed": 0,
+        "alpha.latency_p95": -1.621033,
+        "alpha.wait_p95": -1.629432,
+        "beta.n": -5,
+        "beta.success": -5,
+        "beta.dead": 0,
+        "beta.censored": 0,
+        "beta.unclaimed": 0,
+        "beta.latency_p95": -1.5918990000000002,
+        "beta.wait_p95": -1.615021,
+        "measurement_s": -0.9481140000000003,
+        "throughput": -7.380505757188409,
+        "beta.experiment.peak": 1,
+        "beta.experiment.slot_s": -0.4396718369644077,
+        "beta.peak": 1,
+        "beta.slot_s": -0.4396718369644077,
+        "alpha.experiment.peak": 0,
+        "alpha.experiment.slot_s": -6.038253203998465,
+        "alpha.peak": 0,
+        "alpha.slot_s": -6.038253203998465,
+        "peak_workers": 0,
+        "slot_window_s": -0.9470961950028141,
+        "idle_slot_s": 2.689540260951617,
+        "pre_peak": -1,
+        "drain_s": -0.9471823849999055,
+        "peak_backlog": -79,
+        "lateness_p95": -0.0002078792531392537,
+        "lateness_max": 0.008283152001240524,
+        "alpha.peak_backlog": -66,
+        "beta.peak_backlog": -19
+      }
+    },
+    {
+      "group": "scheduling",
+      "trial": 0,
+      "order": [
+        "fifo",
+        "fair"
+      ],
+      "contrast": [
+        "fifo",
+        "fair"
+      ],
+      "matched": true,
+      "mismatch": [],
+      "included": true,
+      "baseline": {
+        "planned": 64,
+        "sent": 64,
+        "accepted": 64,
+        "misses": 0,
+        "rejected_429": 0,
+        "rejected_503": 0,
+        "other": 0,
+        "claims": 64,
+        "starts": 64,
+        "ends": 64,
+        "verified": 64,
+        "inbox": 64,
+        "effects": 64,
+        "n": 64,
+        "success": 64,
+        "dead": 0,
+        "censored": 0,
+        "unclaimed": 0,
+        "beta.n": 16,
+        "beta.success": 16,
+        "beta.dead": 0,
+        "beta.censored": 0,
+        "beta.unclaimed": 0,
+        "beta.latency_p95": 1.45791,
+        "beta.wait_p95": 1.432695,
+        "beta.release_wait_p95": 0.759647,
+        "beta.completion_p95": 0.774811,
+        "alpha.n": 48,
+        "alpha.success": 48,
+        "alpha.dead": 0,
+        "alpha.censored": 0,
+        "alpha.unclaimed": 0,
+        "alpha.latency_p95": 1.439821,
+        "alpha.wait_p95": 1.368931,
+        "alpha.release_wait_p95": 0.596974,
+        "alpha.completion_p95": 0.66762,
+        "measurement_s": 0.774811,
+        "throughput": 82.60078909566333,
+        "alpha.slow.peak": 8,
+        "alpha.slow.slot_s": 4.25020246600252,
+        "alpha.peak": 8,
+        "alpha.slot_s": 4.25020246600252,
+        "beta.fast.peak": 8,
+        "beta.fast.slot_s": 0.4789753539953381,
+        "beta.peak": 8,
+        "beta.slot_s": 0.4789753539953381,
+        "peak_workers": 8,
+        "slot_window_s": 0.7764570709987311,
+        "idle_slot_s": 1.4824787479919905
+      },
+      "comparison": {
+        "planned": 64,
+        "sent": 64,
+        "accepted": 64,
+        "misses": 0,
+        "rejected_429": 0,
+        "rejected_503": 0,
+        "other": 0,
+        "claims": 64,
+        "starts": 64,
+        "ends": 64,
+        "verified": 64,
+        "inbox": 64,
+        "effects": 64,
+        "n": 64,
+        "success": 64,
+        "dead": 0,
+        "censored": 0,
+        "unclaimed": 0,
+        "beta.n": 16,
+        "beta.success": 16,
+        "beta.dead": 0,
+        "beta.censored": 0,
+        "beta.unclaimed": 0,
+        "beta.latency_p95": 0.934402,
+        "beta.wait_p95": 0.905345,
+        "beta.release_wait_p95": 0.442376,
+        "beta.completion_p95": 0.471433,
+        "alpha.n": 48,
+        "alpha.success": 48,
+        "alpha.dead": 0,
+        "alpha.censored": 0,
+        "alpha.unclaimed": 0,
+        "alpha.latency_p95": 1.399677,
+        "alpha.wait_p95": 1.323903,
+        "alpha.release_wait_p95": 0.760975,
+        "alpha.completion_p95": 0.837314,
+        "measurement_s": 0.875975,
+        "throughput": 73.06144581751762,
+        "beta.fast.peak": 4,
+        "beta.fast.slot_s": 0.8333656689974305,
+        "beta.peak": 4,
+        "beta.slot_s": 0.8333656689974305,
+        "alpha.slow.peak": 8,
+        "alpha.slow.slot_s": 4.207498757976282,
+        "alpha.peak": 8,
+        "alpha.slot_s": 4.207498757976282,
+        "peak_workers": 8,
+        "slot_window_s": 0.8778807359994971,
+        "idle_slot_s": 1.9821814610222646
+      },
+      "difference": {
+        "planned": 0,
+        "sent": 0,
+        "accepted": 0,
+        "misses": 0,
+        "rejected_429": 0,
+        "rejected_503": 0,
+        "other": 0,
+        "claims": 0,
+        "starts": 0,
+        "ends": 0,
+        "verified": 0,
+        "inbox": 0,
+        "effects": 0,
+        "n": 0,
+        "success": 0,
+        "dead": 0,
+        "censored": 0,
+        "unclaimed": 0,
+        "beta.n": 0,
+        "beta.success": 0,
+        "beta.dead": 0,
+        "beta.censored": 0,
+        "beta.unclaimed": 0,
+        "beta.latency_p95": -0.5235080000000001,
+        "beta.wait_p95": -0.5273500000000001,
+        "beta.release_wait_p95": -0.31727099999999997,
+        "beta.completion_p95": -0.30337800000000004,
+        "alpha.n": 0,
+        "alpha.success": 0,
+        "alpha.dead": 0,
+        "alpha.censored": 0,
+        "alpha.unclaimed": 0,
+        "alpha.latency_p95": -0.04014399999999996,
+        "alpha.wait_p95": -0.045027999999999846,
+        "alpha.release_wait_p95": 0.16400099999999995,
+        "alpha.completion_p95": 0.169694,
+        "measurement_s": 0.10116399999999992,
+        "throughput": -9.539343278145708,
+        "alpha.slow.peak": 0,
+        "alpha.slow.slot_s": -0.04270370802623802,
+        "alpha.peak": 0,
+        "alpha.slot_s": -0.04270370802623802,
+        "beta.fast.peak": -4,
+        "beta.fast.slot_s": 0.3543903150020924,
+        "beta.peak": -4,
+        "beta.slot_s": 0.3543903150020924,
+        "peak_workers": 0,
+        "slot_window_s": 0.10142366500076605,
+        "idle_slot_s": 0.499702713030274
+      }
+    },
+    {
+      "group": "tenant",
+      "trial": 0,
+      "order": [
+        "free",
+        "capped"
+      ],
+      "contrast": [
+        "free",
+        "capped"
+      ],
+      "matched": true,
+      "mismatch": [],
+      "included": true,
+      "baseline": {
+        "planned": 64,
+        "sent": 64,
+        "accepted": 64,
+        "misses": 0,
+        "rejected_429": 0,
+        "rejected_503": 0,
+        "other": 0,
+        "claims": 64,
+        "starts": 64,
+        "ends": 64,
+        "verified": 64,
+        "inbox": 64,
+        "effects": 64,
+        "n": 64,
+        "success": 64,
+        "dead": 0,
+        "censored": 0,
+        "unclaimed": 0,
+        "beta.n": 16,
+        "beta.success": 16,
+        "beta.dead": 0,
+        "beta.censored": 0,
+        "beta.unclaimed": 0,
+        "beta.latency_p95": 1.611585,
+        "beta.wait_p95": 1.586515,
+        "beta.release_wait_p95": 0.842763,
+        "beta.completion_p95": 0.86564,
+        "alpha.n": 48,
+        "alpha.success": 48,
+        "alpha.dead": 0,
+        "alpha.censored": 0,
+        "alpha.unclaimed": 0,
+        "alpha.latency_p95": 1.574383,
+        "alpha.wait_p95": 1.468717,
+        "alpha.release_wait_p95": 0.647476,
+        "alpha.completion_p95": 0.753142,
+        "measurement_s": 0.86564,
+        "throughput": 73.93373688831385,
+        "alpha.slow.peak": 8,
+        "alpha.slow.slot_s": 4.565270715000224,
+        "alpha.peak": 8,
+        "alpha.slot_s": 4.565270715000224,
+        "beta.fast.peak": 8,
+        "beta.fast.slot_s": 0.6312012800008233,
+        "beta.peak": 8,
+        "beta.slot_s": 0.6312012800008233,
+        "peak_workers": 8,
+        "slot_window_s": 0.8685542900020664,
+        "idle_slot_s": 1.7519623250154837
+      },
+      "comparison": {
+        "planned": 64,
+        "sent": 64,
+        "accepted": 64,
+        "misses": 0,
+        "rejected_429": 0,
+        "rejected_503": 0,
+        "other": 0,
+        "claims": 64,
+        "starts": 64,
+        "ends": 64,
+        "verified": 64,
+        "inbox": 64,
+        "effects": 64,
+        "n": 64,
+        "success": 64,
+        "dead": 0,
+        "censored": 0,
+        "unclaimed": 0,
+        "alpha.n": 48,
+        "alpha.success": 48,
+        "alpha.dead": 0,
+        "alpha.censored": 0,
+        "alpha.unclaimed": 0,
+        "alpha.latency_p95": 2.634861,
+        "alpha.wait_p95": 2.564895,
+        "alpha.release_wait_p95": 1.740151,
+        "alpha.completion_p95": 1.810117,
+        "beta.n": 16,
+        "beta.success": 16,
+        "beta.dead": 0,
+        "beta.censored": 0,
+        "beta.unclaimed": 0,
+        "beta.latency_p95": 0.974271,
+        "beta.wait_p95": 0.961141,
+        "beta.release_wait_p95": 0.2425,
+        "beta.completion_p95": 0.25563,
+        "measurement_s": 1.908365,
+        "throughput": 33.53656140203787,
+        "alpha.slow.peak": 2,
+        "alpha.slow.slot_s": 3.588991918000829,
+        "alpha.peak": 2,
+        "alpha.slot_s": 3.588991918000829,
+        "beta.fast.peak": 2,
+        "beta.fast.slot_s": 0.3838455200093449,
+        "beta.peak": 2,
+        "beta.slot_s": 0.3838455200093449,
+        "peak_workers": 4,
+        "slot_window_s": 1.9123301250001532,
+        "idle_slot_s": 11.325803561991052
+      },
+      "difference": {
+        "planned": 0,
+        "sent": 0,
+        "accepted": 0,
+        "misses": 0,
+        "rejected_429": 0,
+        "rejected_503": 0,
+        "other": 0,
+        "claims": 0,
+        "starts": 0,
+        "ends": 0,
+        "verified": 0,
+        "inbox": 0,
+        "effects": 0,
+        "n": 0,
+        "success": 0,
+        "dead": 0,
+        "censored": 0,
+        "unclaimed": 0,
+        "beta.n": 0,
+        "beta.success": 0,
+        "beta.dead": 0,
+        "beta.censored": 0,
+        "beta.unclaimed": 0,
+        "beta.latency_p95": -0.637314,
+        "beta.wait_p95": -0.6253739999999999,
+        "beta.release_wait_p95": -0.600263,
+        "beta.completion_p95": -0.6100099999999999,
+        "alpha.n": 0,
+        "alpha.success": 0,
+        "alpha.dead": 0,
+        "alpha.censored": 0,
+        "alpha.unclaimed": 0,
+        "alpha.latency_p95": 1.0604779999999998,
+        "alpha.wait_p95": 1.0961779999999999,
+        "alpha.release_wait_p95": 1.0926749999999998,
+        "alpha.completion_p95": 1.056975,
+        "measurement_s": 1.0427250000000001,
+        "throughput": -40.39717548627598,
+        "alpha.slow.peak": -6,
+        "alpha.slow.slot_s": -0.9762787969993951,
+        "alpha.peak": -6,
+        "alpha.slot_s": -0.9762787969993951,
+        "beta.fast.peak": -6,
+        "beta.fast.slot_s": -0.2473557599914784,
+        "beta.peak": -6,
+        "beta.slot_s": -0.2473557599914784,
+        "peak_workers": -4,
+        "slot_window_s": 1.0437758349980868,
+        "idle_slot_s": 9.573841236975568
+      }
+    }
+  ],
+  "differences": {
+    "circuits.accepted": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "circuits.alpha.censored": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "circuits.alpha.completion_p95": {
+      "n": 1,
+      "median": 1.0540300000000005,
+      "low": 1.0540300000000005,
+      "high": 1.0540300000000005
+    },
+    "circuits.alpha.dead": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "circuits.alpha.latency_p95": {
+      "n": 1,
+      "median": 1.0751689999999998,
+      "low": 1.0751689999999998,
+      "high": 1.0751689999999998
+    },
+    "circuits.alpha.n": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "circuits.alpha.peak": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "circuits.alpha.release_wait_p95": {
+      "n": 1,
+      "median": 3.2265090000000005,
+      "low": 3.2265090000000005,
+      "high": 3.2265090000000005
+    },
+    "circuits.alpha.slot_s": {
+      "n": 1,
+      "median": -16.170385428998998,
+      "low": -16.170385428998998,
+      "high": -16.170385428998998
+    },
+    "circuits.alpha.slow.peak": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "circuits.alpha.slow.slot_s": {
+      "n": 1,
+      "median": -16.170385428998998,
+      "low": -16.170385428998998,
+      "high": -16.170385428998998
+    },
+    "circuits.alpha.success": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "circuits.alpha.unclaimed": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "circuits.alpha.wait_p95": {
+      "n": 1,
+      "median": 3.2615440000000007,
+      "low": 3.2615440000000007,
+      "high": 3.2615440000000007
+    },
+    "circuits.amplification": {
+      "n": 1,
+      "median": -3.0,
+      "low": -3.0,
+      "high": -3.0
+    },
+    "circuits.beta.censored": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "circuits.beta.completion_p95": {
+      "n": 1,
+      "median": -0.461074,
+      "low": -0.461074,
+      "high": -0.461074
+    },
+    "circuits.beta.dead": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "circuits.beta.fast.peak": {
+      "n": 1,
+      "median": 2,
+      "low": 2,
+      "high": 2
+    },
+    "circuits.beta.fast.slot_s": {
+      "n": 1,
+      "median": 0.5505693269915355,
+      "low": 0.5505693269915355,
+      "high": 0.5505693269915355
+    },
+    "circuits.beta.latency_p95": {
+      "n": 1,
+      "median": -0.4270719999999999,
+      "low": -0.4270719999999999,
+      "high": -0.4270719999999999
+    },
+    "circuits.beta.n": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "circuits.beta.peak": {
+      "n": 1,
+      "median": 2,
+      "low": 2,
+      "high": 2
+    },
+    "circuits.beta.release_wait_p95": {
+      "n": 1,
+      "median": -0.453121,
+      "low": -0.453121,
+      "high": -0.453121
+    },
+    "circuits.beta.slot_s": {
+      "n": 1,
+      "median": 0.5505693269915355,
+      "low": 0.5505693269915355,
+      "high": 0.5505693269915355
+    },
+    "circuits.beta.success": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "circuits.beta.unclaimed": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "circuits.beta.wait_p95": {
+      "n": 1,
+      "median": -0.43380699999999983,
+      "low": -0.43380699999999983,
+      "high": -0.43380699999999983
+    },
+    "circuits.censored": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "circuits.claims": {
+      "n": 1,
+      "median": -144,
+      "low": -144,
+      "high": -144
+    },
+    "circuits.dead": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "circuits.detection_s": {
+      "n": 1,
+      "median": 0.9443950000000001,
+      "low": 0.9443950000000001,
+      "high": 0.9443950000000001
+    },
+    "circuits.distinct_hit": {
+      "n": 1,
+      "median": -36,
+      "low": -36,
+      "high": -36
+    },
+    "circuits.effects": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "circuits.ends": {
+      "n": 1,
+      "median": -144,
+      "low": -144,
+      "high": -144
+    },
+    "circuits.idle_slot_s": {
+      "n": 1,
+      "median": 23.970177870018233,
+      "low": 23.970177870018233,
+      "high": 23.970177870018233
+    },
+    "circuits.inbox": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "circuits.measurement_s": {
+      "n": 1,
+      "median": 1.0413559999999995,
+      "low": 1.0413559999999995,
+      "high": 1.0413559999999995
+    },
+    "circuits.misses": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "circuits.n": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "circuits.other": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "circuits.outage_503": {
+      "n": 1,
+      "median": -144,
+      "low": -144,
+      "high": -144
+    },
+    "circuits.peak_workers": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "circuits.planned": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "circuits.rejected_429": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "circuits.rejected_503": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "circuits.release_lag_s": {
+      "n": 1,
+      "median": 0.00041000000000000064,
+      "low": 0.00041000000000000064,
+      "high": 0.00041000000000000064
+    },
+    "circuits.sent": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "circuits.slot_window_s": {
+      "n": 1,
+      "median": 1.0437952210013464,
+      "low": 1.0437952210013464,
+      "high": 1.0437952210013464
+    },
+    "circuits.starts": {
+      "n": 1,
+      "median": -144,
+      "low": -144,
+      "high": -144
+    },
+    "circuits.success": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "circuits.throughput": {
+      "n": 1,
+      "median": -4.51262146633497,
+      "low": -4.51262146633497,
+      "high": -4.51262146633497
+    },
+    "circuits.unclaimed": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "circuits.verified": {
+      "n": 1,
+      "median": -144,
+      "low": -144,
+      "high": -144
+    },
+    "endpoint.accepted": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.alpha.censored": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.alpha.completion_p95": {
+      "n": 1,
+      "median": 1.2590759999999999,
+      "low": 1.2590759999999999,
+      "high": 1.2590759999999999
+    },
+    "endpoint.alpha.dead": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.alpha.fast.censored": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.alpha.fast.completion_p95": {
+      "n": 1,
+      "median": -0.24111400000000005,
+      "low": -0.24111400000000005,
+      "high": -0.24111400000000005
+    },
+    "endpoint.alpha.fast.dead": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.alpha.fast.latency_p95": {
+      "n": 1,
+      "median": -0.13826000000000005,
+      "low": -0.13826000000000005,
+      "high": -0.13826000000000005
+    },
+    "endpoint.alpha.fast.n": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.alpha.fast.peak": {
+      "n": 1,
+      "median": -6,
+      "low": -6,
+      "high": -6
+    },
+    "endpoint.alpha.fast.release_wait_p95": {
+      "n": 1,
+      "median": -0.23026800000000003,
+      "low": -0.23026800000000003,
+      "high": -0.23026800000000003
+    },
+    "endpoint.alpha.fast.slot_s": {
+      "n": 1,
+      "median": 0.004161241991823772,
+      "low": 0.004161241991823772,
+      "high": 0.004161241991823772
+    },
+    "endpoint.alpha.fast.success": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.alpha.fast.unclaimed": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.alpha.fast.wait_p95": {
+      "n": 1,
+      "median": -0.12297399999999992,
+      "low": -0.12297399999999992,
+      "high": -0.12297399999999992
+    },
+    "endpoint.alpha.latency_p95": {
+      "n": 1,
+      "median": 1.448071,
+      "low": 1.448071,
+      "high": 1.448071
+    },
+    "endpoint.alpha.n": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.alpha.peak": {
+      "n": 1,
+      "median": -4,
+      "low": -4,
+      "high": -4
+    },
+    "endpoint.alpha.release_wait_p95": {
+      "n": 1,
+      "median": 1.223013,
+      "low": 1.223013,
+      "high": 1.223013
+    },
+    "endpoint.alpha.slot_s": {
+      "n": 1,
+      "median": -0.47886898000797373,
+      "low": -0.47886898000797373,
+      "high": -0.47886898000797373
+    },
+    "endpoint.alpha.slow.censored": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.alpha.slow.completion_p95": {
+      "n": 1,
+      "median": 1.3236020000000002,
+      "low": 1.3236020000000002,
+      "high": 1.3236020000000002
+    },
+    "endpoint.alpha.slow.dead": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.alpha.slow.latency_p95": {
+      "n": 1,
+      "median": 1.442415,
+      "low": 1.442415,
+      "high": 1.442415
+    },
+    "endpoint.alpha.slow.n": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.alpha.slow.peak": {
+      "n": 1,
+      "median": -6,
+      "low": -6,
+      "high": -6
+    },
+    "endpoint.alpha.slow.release_wait_p95": {
+      "n": 1,
+      "median": 1.3430170000000001,
+      "low": 1.3430170000000001,
+      "high": 1.3430170000000001
+    },
+    "endpoint.alpha.slow.slot_s": {
+      "n": 1,
+      "median": -0.4830302219997975,
+      "low": -0.4830302219997975,
+      "high": -0.4830302219997975
+    },
+    "endpoint.alpha.slow.success": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.alpha.slow.unclaimed": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.alpha.slow.wait_p95": {
+      "n": 1,
+      "median": 1.4531620000000003,
+      "low": 1.4531620000000003,
+      "high": 1.4531620000000003
+    },
+    "endpoint.alpha.success": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.alpha.unclaimed": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.alpha.wait_p95": {
+      "n": 1,
+      "median": 1.4351699999999998,
+      "low": 1.4351699999999998,
+      "high": 1.4351699999999998
+    },
+    "endpoint.censored": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.claims": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.dead": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.effects": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.ends": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.idle_slot_s": {
+      "n": 1,
+      "median": 11.138483764010743,
+      "low": 11.138483764010743,
+      "high": 11.138483764010743
+    },
+    "endpoint.inbox": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.measurement_s": {
+      "n": 1,
+      "median": 1.3313439999999999,
+      "low": 1.3313439999999999,
+      "high": 1.3313439999999999
+    },
+    "endpoint.misses": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.n": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.other": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.peak_workers": {
+      "n": 1,
+      "median": -4,
+      "low": -4,
+      "high": -4
+    },
+    "endpoint.planned": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.rejected_429": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.rejected_503": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.sent": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.slot_window_s": {
+      "n": 1,
+      "median": 1.3324518480003462,
+      "low": 1.3324518480003462,
+      "high": 1.3324518480003462
+    },
+    "endpoint.starts": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.success": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.throughput": {
+      "n": 1,
+      "median": -65.05381700523131,
+      "low": -65.05381700523131,
+      "high": -65.05381700523131
+    },
+    "endpoint.unclaimed": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "endpoint.verified": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "overload.accepted": {
+      "n": 1,
+      "median": -82,
+      "low": -82,
+      "high": -82
+    },
+    "overload.alpha.censored": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "overload.alpha.dead": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "overload.alpha.experiment.peak": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "overload.alpha.experiment.slot_s": {
+      "n": 1,
+      "median": -6.038253203998465,
+      "low": -6.038253203998465,
+      "high": -6.038253203998465
+    },
+    "overload.alpha.latency_p95": {
+      "n": 1,
+      "median": -1.621033,
+      "low": -1.621033,
+      "high": -1.621033
+    },
+    "overload.alpha.n": {
+      "n": 1,
+      "median": -77,
+      "low": -77,
+      "high": -77
+    },
+    "overload.alpha.peak": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "overload.alpha.peak_backlog": {
+      "n": 1,
+      "median": -66,
+      "low": -66,
+      "high": -66
+    },
+    "overload.alpha.slot_s": {
+      "n": 1,
+      "median": -6.038253203998465,
+      "low": -6.038253203998465,
+      "high": -6.038253203998465
+    },
+    "overload.alpha.success": {
+      "n": 1,
+      "median": -77,
+      "low": -77,
+      "high": -77
+    },
+    "overload.alpha.unclaimed": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "overload.alpha.wait_p95": {
+      "n": 1,
+      "median": -1.629432,
+      "low": -1.629432,
+      "high": -1.629432
+    },
+    "overload.beta.censored": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "overload.beta.dead": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "overload.beta.experiment.peak": {
+      "n": 1,
+      "median": 1,
+      "low": 1,
+      "high": 1
+    },
+    "overload.beta.experiment.slot_s": {
+      "n": 1,
+      "median": -0.4396718369644077,
+      "low": -0.4396718369644077,
+      "high": -0.4396718369644077
+    },
+    "overload.beta.latency_p95": {
+      "n": 1,
+      "median": -1.5918990000000002,
+      "low": -1.5918990000000002,
+      "high": -1.5918990000000002
+    },
+    "overload.beta.n": {
+      "n": 1,
+      "median": -5,
+      "low": -5,
+      "high": -5
+    },
+    "overload.beta.peak": {
+      "n": 1,
+      "median": 1,
+      "low": 1,
+      "high": 1
+    },
+    "overload.beta.peak_backlog": {
+      "n": 1,
+      "median": -19,
+      "low": -19,
+      "high": -19
+    },
+    "overload.beta.slot_s": {
+      "n": 1,
+      "median": -0.4396718369644077,
+      "low": -0.4396718369644077,
+      "high": -0.4396718369644077
+    },
+    "overload.beta.success": {
+      "n": 1,
+      "median": -5,
+      "low": -5,
+      "high": -5
+    },
+    "overload.beta.unclaimed": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "overload.beta.wait_p95": {
+      "n": 1,
+      "median": -1.615021,
+      "low": -1.615021,
+      "high": -1.615021
+    },
+    "overload.censored": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "overload.claims": {
+      "n": 1,
+      "median": -82,
+      "low": -82,
+      "high": -82
+    },
+    "overload.dead": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "overload.drain_s": {
+      "n": 1,
+      "median": -0.9471823849999055,
+      "low": -0.9471823849999055,
+      "high": -0.9471823849999055
+    },
+    "overload.effects": {
+      "n": 1,
+      "median": -82,
+      "low": -82,
+      "high": -82
+    },
+    "overload.ends": {
+      "n": 1,
+      "median": -82,
+      "low": -82,
+      "high": -82
+    },
+    "overload.idle_slot_s": {
+      "n": 1,
+      "median": 2.689540260951617,
+      "low": 2.689540260951617,
+      "high": 2.689540260951617
+    },
+    "overload.inbox": {
+      "n": 1,
+      "median": -82,
+      "low": -82,
+      "high": -82
+    },
+    "overload.lateness_max": {
+      "n": 1,
+      "median": 0.008283152001240524,
+      "low": 0.008283152001240524,
+      "high": 0.008283152001240524
+    },
+    "overload.lateness_p95": {
+      "n": 1,
+      "median": -0.0002078792531392537,
+      "low": -0.0002078792531392537,
+      "high": -0.0002078792531392537
+    },
+    "overload.measurement_s": {
+      "n": 1,
+      "median": -0.9481140000000003,
+      "low": -0.9481140000000003,
+      "high": -0.9481140000000003
+    },
+    "overload.misses": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "overload.n": {
+      "n": 1,
+      "median": -82,
+      "low": -82,
+      "high": -82
+    },
+    "overload.other": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "overload.peak_backlog": {
+      "n": 1,
+      "median": -79,
+      "low": -79,
+      "high": -79
+    },
+    "overload.peak_workers": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "overload.planned": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "overload.pre_peak": {
+      "n": 1,
+      "median": -1,
+      "low": -1,
+      "high": -1
+    },
+    "overload.rejected_429": {
+      "n": 1,
+      "median": 77,
+      "low": 77,
+      "high": 77
+    },
+    "overload.rejected_503": {
+      "n": 1,
+      "median": 5,
+      "low": 5,
+      "high": 5
+    },
+    "overload.sent": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "overload.slot_window_s": {
+      "n": 1,
+      "median": -0.9470961950028141,
+      "low": -0.9470961950028141,
+      "high": -0.9470961950028141
+    },
+    "overload.starts": {
+      "n": 1,
+      "median": -82,
+      "low": -82,
+      "high": -82
+    },
+    "overload.success": {
+      "n": 1,
+      "median": -82,
+      "low": -82,
+      "high": -82
+    },
+    "overload.throughput": {
+      "n": 1,
+      "median": -7.380505757188409,
+      "low": -7.380505757188409,
+      "high": -7.380505757188409
+    },
+    "overload.unclaimed": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "overload.verified": {
+      "n": 1,
+      "median": -82,
+      "low": -82,
+      "high": -82
+    },
+    "scheduling.accepted": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.alpha.censored": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.alpha.completion_p95": {
+      "n": 1,
+      "median": 0.169694,
+      "low": 0.169694,
+      "high": 0.169694
+    },
+    "scheduling.alpha.dead": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.alpha.latency_p95": {
+      "n": 1,
+      "median": -0.04014399999999996,
+      "low": -0.04014399999999996,
+      "high": -0.04014399999999996
+    },
+    "scheduling.alpha.n": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.alpha.peak": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.alpha.release_wait_p95": {
+      "n": 1,
+      "median": 0.16400099999999995,
+      "low": 0.16400099999999995,
+      "high": 0.16400099999999995
+    },
+    "scheduling.alpha.slot_s": {
+      "n": 1,
+      "median": -0.04270370802623802,
+      "low": -0.04270370802623802,
+      "high": -0.04270370802623802
+    },
+    "scheduling.alpha.slow.peak": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.alpha.slow.slot_s": {
+      "n": 1,
+      "median": -0.04270370802623802,
+      "low": -0.04270370802623802,
+      "high": -0.04270370802623802
+    },
+    "scheduling.alpha.success": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.alpha.unclaimed": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.alpha.wait_p95": {
+      "n": 1,
+      "median": -0.045027999999999846,
+      "low": -0.045027999999999846,
+      "high": -0.045027999999999846
+    },
+    "scheduling.beta.censored": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.beta.completion_p95": {
+      "n": 1,
+      "median": -0.30337800000000004,
+      "low": -0.30337800000000004,
+      "high": -0.30337800000000004
+    },
+    "scheduling.beta.dead": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.beta.fast.peak": {
+      "n": 1,
+      "median": -4,
+      "low": -4,
+      "high": -4
+    },
+    "scheduling.beta.fast.slot_s": {
+      "n": 1,
+      "median": 0.3543903150020924,
+      "low": 0.3543903150020924,
+      "high": 0.3543903150020924
+    },
+    "scheduling.beta.latency_p95": {
+      "n": 1,
+      "median": -0.5235080000000001,
+      "low": -0.5235080000000001,
+      "high": -0.5235080000000001
+    },
+    "scheduling.beta.n": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.beta.peak": {
+      "n": 1,
+      "median": -4,
+      "low": -4,
+      "high": -4
+    },
+    "scheduling.beta.release_wait_p95": {
+      "n": 1,
+      "median": -0.31727099999999997,
+      "low": -0.31727099999999997,
+      "high": -0.31727099999999997
+    },
+    "scheduling.beta.slot_s": {
+      "n": 1,
+      "median": 0.3543903150020924,
+      "low": 0.3543903150020924,
+      "high": 0.3543903150020924
+    },
+    "scheduling.beta.success": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.beta.unclaimed": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.beta.wait_p95": {
+      "n": 1,
+      "median": -0.5273500000000001,
+      "low": -0.5273500000000001,
+      "high": -0.5273500000000001
+    },
+    "scheduling.censored": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.claims": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.dead": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.effects": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.ends": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.idle_slot_s": {
+      "n": 1,
+      "median": 0.499702713030274,
+      "low": 0.499702713030274,
+      "high": 0.499702713030274
+    },
+    "scheduling.inbox": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.measurement_s": {
+      "n": 1,
+      "median": 0.10116399999999992,
+      "low": 0.10116399999999992,
+      "high": 0.10116399999999992
+    },
+    "scheduling.misses": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.n": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.other": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.peak_workers": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.planned": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.rejected_429": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.rejected_503": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.sent": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.slot_window_s": {
+      "n": 1,
+      "median": 0.10142366500076605,
+      "low": 0.10142366500076605,
+      "high": 0.10142366500076605
+    },
+    "scheduling.starts": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.success": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.throughput": {
+      "n": 1,
+      "median": -9.539343278145708,
+      "low": -9.539343278145708,
+      "high": -9.539343278145708
+    },
+    "scheduling.unclaimed": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "scheduling.verified": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "tenant.accepted": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "tenant.alpha.censored": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "tenant.alpha.completion_p95": {
+      "n": 1,
+      "median": 1.056975,
+      "low": 1.056975,
+      "high": 1.056975
+    },
+    "tenant.alpha.dead": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "tenant.alpha.latency_p95": {
+      "n": 1,
+      "median": 1.0604779999999998,
+      "low": 1.0604779999999998,
+      "high": 1.0604779999999998
+    },
+    "tenant.alpha.n": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "tenant.alpha.peak": {
+      "n": 1,
+      "median": -6,
+      "low": -6,
+      "high": -6
+    },
+    "tenant.alpha.release_wait_p95": {
+      "n": 1,
+      "median": 1.0926749999999998,
+      "low": 1.0926749999999998,
+      "high": 1.0926749999999998
+    },
+    "tenant.alpha.slot_s": {
+      "n": 1,
+      "median": -0.9762787969993951,
+      "low": -0.9762787969993951,
+      "high": -0.9762787969993951
+    },
+    "tenant.alpha.slow.peak": {
+      "n": 1,
+      "median": -6,
+      "low": -6,
+      "high": -6
+    },
+    "tenant.alpha.slow.slot_s": {
+      "n": 1,
+      "median": -0.9762787969993951,
+      "low": -0.9762787969993951,
+      "high": -0.9762787969993951
+    },
+    "tenant.alpha.success": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "tenant.alpha.unclaimed": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "tenant.alpha.wait_p95": {
+      "n": 1,
+      "median": 1.0961779999999999,
+      "low": 1.0961779999999999,
+      "high": 1.0961779999999999
+    },
+    "tenant.beta.censored": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "tenant.beta.completion_p95": {
+      "n": 1,
+      "median": -0.6100099999999999,
+      "low": -0.6100099999999999,
+      "high": -0.6100099999999999
+    },
+    "tenant.beta.dead": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "tenant.beta.fast.peak": {
+      "n": 1,
+      "median": -6,
+      "low": -6,
+      "high": -6
+    },
+    "tenant.beta.fast.slot_s": {
+      "n": 1,
+      "median": -0.2473557599914784,
+      "low": -0.2473557599914784,
+      "high": -0.2473557599914784
+    },
+    "tenant.beta.latency_p95": {
+      "n": 1,
+      "median": -0.637314,
+      "low": -0.637314,
+      "high": -0.637314
+    },
+    "tenant.beta.n": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "tenant.beta.peak": {
+      "n": 1,
+      "median": -6,
+      "low": -6,
+      "high": -6
+    },
+    "tenant.beta.release_wait_p95": {
+      "n": 1,
+      "median": -0.600263,
+      "low": -0.600263,
+      "high": -0.600263
+    },
+    "tenant.beta.slot_s": {
+      "n": 1,
+      "median": -0.2473557599914784,
+      "low": -0.2473557599914784,
+      "high": -0.2473557599914784
+    },
+    "tenant.beta.success": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "tenant.beta.unclaimed": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "tenant.beta.wait_p95": {
+      "n": 1,
+      "median": -0.6253739999999999,
+      "low": -0.6253739999999999,
+      "high": -0.6253739999999999
+    },
+    "tenant.censored": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "tenant.claims": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "tenant.dead": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "tenant.effects": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "tenant.ends": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "tenant.idle_slot_s": {
+      "n": 1,
+      "median": 9.573841236975568,
+      "low": 9.573841236975568,
+      "high": 9.573841236975568
+    },
+    "tenant.inbox": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "tenant.measurement_s": {
+      "n": 1,
+      "median": 1.0427250000000001,
+      "low": 1.0427250000000001,
+      "high": 1.0427250000000001
+    },
+    "tenant.misses": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "tenant.n": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "tenant.other": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "tenant.peak_workers": {
+      "n": 1,
+      "median": -4,
+      "low": -4,
+      "high": -4
+    },
+    "tenant.planned": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "tenant.rejected_429": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "tenant.rejected_503": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "tenant.sent": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "tenant.slot_window_s": {
+      "n": 1,
+      "median": 1.0437758349980868,
+      "low": 1.0437758349980868,
+      "high": 1.0437758349980868
+    },
+    "tenant.starts": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "tenant.success": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "tenant.throughput": {
+      "n": 1,
+      "median": -40.39717548627598,
+      "low": -40.39717548627598,
+      "high": -40.39717548627598
+    },
+    "tenant.unclaimed": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    },
+    "tenant.verified": {
+      "n": 1,
+      "median": 0,
+      "low": 0,
+      "high": 0
+    }
+  }
+}

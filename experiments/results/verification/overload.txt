@@ -1,0 +1,25 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-8.3.5, pluggy-1.7.0 -- <venv>/bin/python
+rootdir: <project>
+configfile: pytest.ini
+plugins: anyio-4.16.0
+collecting ... collected 2 items
+
+tests/test_intake.py::test_final_slot_contention[False] {"at": "2026-12-26T22:58:13.893116+00:00", "event": "acceptance", "monotonic_s": 24240.103637424, "tenant_id": "edec8234-e344-5ef7-9ea4-fbf1f0975398", "event_id": "7fdd5e6b-cb9b-4a64-bed3-81ea39ba79a5", "deliveries": 1}
+{"at": "2026-12-26T22:58:13.896605+00:00", "event": "rejection", "monotonic_s": 24240.107111617, "reason": "tenant_backlog", "status": 429}
+
+{"global_limit": false, "responses": [[202, {"event_id": "7fdd5e6b-cb9b-4a64-bed3-81ea39ba79a5", "accepted_at": "2026-12-26T22:58:13.887438+00:00", "deliveries": [{"delivery_id": "94750670-9c32-4ec3-8fa9-a670523b0393", "endpoint_id": "6be480d7-6aa8-4572-860b-b74d08869e26"}]}], [429, {"detail": "tenant_backlog"}]], "events": [{"id": "7fdd5e6b-cb9b-4a64-bed3-81ea39ba79a5", "idempotency_key": "one", "accepted_at": "2026-12-26 22:58:13.887438+00:00", "bytes": 36, "digest": "82475a6e1154fec6b56da65236e95cb91f5c8b935f7d504fd3c0cfd8bb6a7fdb"}], "deliveries": [{"id": "94750670-9c32-4ec3-8fa9-a670523b0393", "tenant_id": "edec8234-e344-5ef7-9ea4-fbf1f0975398", "event_id": "7fdd5e6b-cb9b-4a64-bed3-81ea39ba79a5", "endpoint_id": "6be480d7-6aa8-4572-860b-b74d08869e26", "state": "ready", "available_at": "2026-12-26 22:58:13.887438+00:00", "claim_count": 0, "deadline": "2026-12-26 23:08:13.887438+00:00", "lease_until": null, "terminal_at": null, "last_outcome": null}], "quota": {"token_balance": "9", "last_refill": "2026-12-26 22:58:13.887438+00:00"}}
+PASSED
+tests/test_intake.py::test_final_slot_contention[True] {"at": "2026-12-26T22:58:14.055252+00:00", "event": "acceptance", "monotonic_s": 24240.265767901, "tenant_id": "e7ff8c45-8de5-5714-8931-c28d1192b79a", "event_id": "f24be843-d411-4034-8b72-816ec400f3dc", "deliveries": 1}
+{"at": "2026-12-26T22:58:14.056284+00:00", "event": "rejection", "monotonic_s": 24240.266791256, "reason": "global_backlog", "status": 503}
+
+{"global_limit": true, "responses": [[503, {"detail": "global_backlog"}], [202, {"event_id": "f24be843-d411-4034-8b72-816ec400f3dc", "accepted_at": "2026-12-26T22:58:14.042093+00:00", "deliveries": [{"delivery_id": "b11c3dde-a3b3-48a1-a56a-acfb3741ff10", "endpoint_id": "1e2dc629-6bda-4919-ae2a-a1833a4077be"}]}]], "events": [{"id": "f24be843-d411-4034-8b72-816ec400f3dc", "idempotency_key": "two", "accepted_at": "2026-12-26 22:58:14.042093+00:00", "bytes": 36, "digest": "82475a6e1154fec6b56da65236e95cb91f5c8b935f7d504fd3c0cfd8bb6a7fdb"}], "deliveries": [{"id": "b11c3dde-a3b3-48a1-a56a-acfb3741ff10", "tenant_id": "e7ff8c45-8de5-5714-8931-c28d1192b79a", "event_id": "f24be843-d411-4034-8b72-816ec400f3dc", "endpoint_id": "1e2dc629-6bda-4919-ae2a-a1833a4077be", "state": "ready", "available_at": "2026-12-26 22:58:14.042093+00:00", "claim_count": 0, "deadline": "2026-12-26 23:08:14.042093+00:00", "lease_until": null, "terminal_at": null, "last_outcome": null}], "quota": {"token_balance": "10", "last_refill": "2026-12-26 22:58:13.947871+00:00"}}
+PASSED
+
+=============================== warnings summary ===============================
+../env/lib/python3.12/site-packages/starlette/testclient.py:37
+  <venv>/lib/python3.12/site-packages/starlette/testclient.py:37: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+========================= 2 passed, 1 warning in 0.79s =========================

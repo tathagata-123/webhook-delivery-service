@@ -1,0 +1,17 @@
+{
+  "checks": {
+    "commits": true,
+    "fanout": true,
+    "pool": true,
+    "dispatch_off": true,
+    "final_caps": true,
+    "final_counters": true,
+    "backlog": true,
+    "alpha_waited": true,
+    "independent_progress": true
+  },
+  "metrics": {
+    "beta_committed_while_blocked_count": 1,
+    "beta_waiting_behind_alpha_count": 0
+  }
+}

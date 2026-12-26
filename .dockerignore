@@ -1,0 +1,19 @@
+# Exclude local settings, credentials and development files.
+**/.*
+**/venv
+**/__pycache__
+**/*.py[cod]
+**/coverage.xml
+**/htmlcov
+**/*.pem
+**/*.key
+**/*.dump
+**/*.sqlite
+**/*.sqlite3
+**/*.log
+**/*.tmp
+**/*.swp
+**/*~
+**/*.md
+experiments/*
+!experiments/*.py

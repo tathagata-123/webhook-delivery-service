@@ -1,0 +1,86 @@
+{
+  "success": 2,
+  "dead": 0,
+  "inputs": {
+    "settings": {
+      "pool_size": 4,
+      "pool_timeout": 0.5,
+      "lock_timeout_ms": 500,
+      "statement_timeout_ms": 3000,
+      "global_cap": 100000,
+      "max_payload": 65536,
+      "concurrency": 16,
+      "body_timeout": 5.0,
+      "delivery_lifetime": 300,
+      "workers": 1,
+      "tenant_concurrency": 8,
+      "endpoint_concurrency": 8,
+      "lease_seconds": 2.0,
+      "max_claims": 20,
+      "retry_base": 0.1,
+      "retry_cap": 1.0,
+      "poll_interval": 0.01,
+      "sweep_limit": 100,
+      "scheduling_policy": "fifo",
+      "circuit_breaker_enabled": false,
+      "circuit_breaker_failure_threshold": 4,
+      "circuit_breaker_cooldown_seconds": 1.0,
+      "tenant_soft_concurrency": null,
+      "endpoint_soft_concurrency": null
+    },
+    "seed": 20261202,
+    "quotas": [
+      {
+        "name": "alpha",
+        "token_rate": "100000",
+        "token_burst": "100000",
+        "backlog_cap": 100000,
+        "endpoint_cap": 8
+      },
+      {
+        "name": "beta",
+        "token_rate": "100000",
+        "token_burst": "100000",
+        "backlog_cap": 100000,
+        "endpoint_cap": 8
+      }
+    ],
+    "header_delays": [
+      0.0
+    ],
+    "offers": [
+      [
+        "alpha",
+        "alpha-experiment-0",
+        "4cdb2429f706cc65cd9b0f367e466a0265578b6ddd1565a067f32135f8b849d9"
+      ],
+      [
+        "beta",
+        "beta-experiment-0",
+        "4cdb2429f706cc65cd9b0f367e466a0265578b6ddd1565a067f32135f8b849d9"
+      ]
+    ]
+  },
+  "checks": {
+    "live_at_fault": true,
+    "exclusive": true,
+    "unrelated": true,
+    "same_settings": true,
+    "successor_drained": true,
+    "recovered": true,
+    "duplicate_suppressed": true,
+    "waiting_before_fault": true,
+    "killed_in_flight": true,
+    "full_until_expiry": true
+  },
+  "metrics": {
+    "fault_to_promotion_s": 0.009171,
+    "fault_to_first_unrelated_claim_s": 1.945173,
+    "expiry_to_reclaim_s": 0.034279,
+    "fault_to_recovery_s": 1.97443,
+    "target_attempts_count": 2,
+    "target_arrivals_count": 2,
+    "target_inbox_count": 1,
+    "target_effects_count": 1
+  }
+}

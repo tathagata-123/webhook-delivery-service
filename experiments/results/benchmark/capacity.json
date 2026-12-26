@@ -1,0 +1,2324 @@
+{
+  "name": "capacity",
+  "mode": "benchmark",
+  "release_at": "2026-12-01T23:48:10.794912+00:00",
+  "config": {
+    "WORKERS": "4",
+    "TENANT_CONCURRENCY": "4",
+    "ENDPOINT_CONCURRENCY": "4",
+    "GLOBAL_CAP": "100000",
+    "DELIVERY_LIFETIME": "300",
+    "MAX_CLAIMS": "100",
+    "LEASE_SECONDS": "15",
+    "RETRY_BASE": "0.1",
+    "RETRY_CAP": "1",
+    "POLL_INTERVAL": "0.01",
+    "SCHEDULING_POLICY": "fifo",
+    "CIRCUIT_BREAKER_ENABLED": "false",
+    "CIRCUIT_BREAKER_FAILURE_THRESHOLD": "3",
+    "CIRCUIT_BREAKER_COOLDOWN_SECONDS": "2",
+    "seed": 20261202,
+    "python": "3.12.12",
+    "payload_bytes": 256,
+    "fanout": 1,
+    "tenant_quotas": [
+      {
+        "name": "alpha",
+        "token_rate": "100000",
+        "token_burst": "100000",
+        "backlog_cap": 100000,
+        "endpoint_cap": 8
+      },
+      {
+        "name": "beta",
+        "token_rate": "100000",
+        "token_burst": "100000",
+        "backlog_cap": 100000,
+        "endpoint_cap": 8
+      }
+    ],
+    "postgres": "PostgreSQL 17.7 (Debian 17.7-3.pgdg12+1) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
+    "durability": {
+      "fsync": "on",
+      "synchronous_commit": "on",
+      "full_page_writes": "on",
+      "data_checksums": "on"
+    }
+  },
+  "tenants": {
+    "alpha": {
+      "accepted_events": 1000,
+      "deliveries": 1000,
+      "succeeded": 1000,
+      "dead": 0,
+      "unresolved": 0,
+      "latency_s": {
+        "p50": 11.109856,
+        "p95": 18.067379,
+        "p99": 18.655681
+      },
+      "first_claim_s": {
+        "p50": 11.042556,
+        "p95": 17.997383,
+        "p99": 18.586684
+      },
+      "release_wait_s": {
+        "p50": 8.890683889389038,
+        "p95": 17.084314823150635,
+        "p99": 17.818755865097046
+      },
+      "throughput_s": 55.43079684453257,
+      "measurement_seconds": 18.040512800216675,
+      "claims": 1000,
+      "receiver_requests": 1000,
+      "outbound_calls": 1000,
+      "claim_amplification": 1.0,
+      "request_amplification": 1.0,
+      "oldest_due_s": 18.649133,
+      "peak_backlog": 1000
+    }
+  },
+  "peak_workers": 4,
+  "peak_global_backlog": 1000,
+  "receiver_inbox_total": 1000,
+  "receiver_effects_total": "1000",
+  "samples": [
+    {
+      "at": "2026-12-01T23:48:10.798439+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 1000,
+          "leased": 0,
+          "succeeded": 0,
+          "oldest": "3.290229"
+        }
+      ],
+      "workers": 0
+    },
+    {
+      "at": "2026-12-01T23:48:10.903304+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 996,
+          "leased": 2,
+          "succeeded": 4,
+          "oldest": "3.376164"
+        }
+      ],
+      "workers": 2
+    },
+    {
+      "at": "2026-12-01T23:48:11.007734+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 992,
+          "leased": 4,
+          "succeeded": 8,
+          "oldest": "3.465607"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:11.110418+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 985,
+          "leased": 2,
+          "succeeded": 15,
+          "oldest": "3.557730"
+        }
+      ],
+      "workers": 3
+    },
+    {
+      "at": "2026-12-01T23:48:11.213878+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 980,
+          "leased": 4,
+          "succeeded": 20,
+          "oldest": "3.646365"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:11.316714+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 975,
+          "leased": 3,
+          "succeeded": 25,
+          "oldest": "3.740971"
+        }
+      ],
+      "workers": 2
+    },
+    {
+      "at": "2026-12-01T23:48:11.420899+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 968,
+          "leased": 4,
+          "succeeded": 32,
+          "oldest": "3.828916"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:11.523556+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 964,
+          "leased": 4,
+          "succeeded": 36,
+          "oldest": "3.923808"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:11.626454+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 956,
+          "leased": 4,
+          "succeeded": 44,
+          "oldest": "4.010729"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:11.733014+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 952,
+          "leased": 4,
+          "succeeded": 48,
+          "oldest": "4.109285"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:11.842311+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 944,
+          "leased": 4,
+          "succeeded": 56,
+          "oldest": "4.202136"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:11.945029+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 940,
+          "leased": 4,
+          "succeeded": 60,
+          "oldest": "4.296613"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:12.048439+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 932,
+          "leased": 4,
+          "succeeded": 68,
+          "oldest": "4.383256"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:12.153551+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 928,
+          "leased": 4,
+          "succeeded": 72,
+          "oldest": "4.480516"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:12.256859+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 920,
+          "leased": 4,
+          "succeeded": 80,
+          "oldest": "4.567592"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:12.362257+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 916,
+          "leased": 4,
+          "succeeded": 84,
+          "oldest": "4.664997"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:12.464247+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 910,
+          "leased": 3,
+          "succeeded": 90,
+          "oldest": "4.756942"
+        }
+      ],
+      "workers": 3
+    },
+    {
+      "at": "2026-12-01T23:48:12.567331+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 904,
+          "leased": 4,
+          "succeeded": 96,
+          "oldest": "4.846011"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:12.669247+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 898,
+          "leased": 3,
+          "succeeded": 102,
+          "oldest": "4.937864"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:12.774422+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 892,
+          "leased": 4,
+          "succeeded": 108,
+          "oldest": "5.028790"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:12.876648+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 887,
+          "leased": 3,
+          "succeeded": 113,
+          "oldest": "5.123250"
+        }
+      ],
+      "workers": 3
+    },
+    {
+      "at": "2026-12-01T23:48:12.980337+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 880,
+          "leased": 4,
+          "succeeded": 120,
+          "oldest": "5.210287"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:13.082663+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 874,
+          "leased": 3,
+          "succeeded": 126,
+          "oldest": "5.302457"
+        }
+      ],
+      "workers": 3
+    },
+    {
+      "at": "2026-12-01T23:48:13.194112+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 868,
+          "leased": 4,
+          "succeeded": 132,
+          "oldest": "5.399478"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:13.296130+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 861,
+          "leased": 3,
+          "succeeded": 139,
+          "oldest": "5.489261"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:13.404363+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 856,
+          "leased": 4,
+          "succeeded": 144,
+          "oldest": "5.585644"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:13.506716+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 849,
+          "leased": 3,
+          "succeeded": 151,
+          "oldest": "5.675778"
+        }
+      ],
+      "workers": 3
+    },
+    {
+      "at": "2026-12-01T23:48:13.609157+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 844,
+          "leased": 4,
+          "succeeded": 156,
+          "oldest": "5.765608"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:13.711837+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 839,
+          "leased": 3,
+          "succeeded": 161,
+          "oldest": "5.860086"
+        }
+      ],
+      "workers": 3
+    },
+    {
+      "at": "2026-12-01T23:48:13.821309+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 832,
+          "leased": 4,
+          "succeeded": 168,
+          "oldest": "5.952174"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:13.924050+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 827,
+          "leased": 4,
+          "succeeded": 173,
+          "oldest": "6.044520"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:14.035935+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 820,
+          "leased": 4,
+          "succeeded": 180,
+          "oldest": "6.141761"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:14.139625+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 814,
+          "leased": 3,
+          "succeeded": 186,
+          "oldest": "6.234397"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:14.243223+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 808,
+          "leased": 4,
+          "succeeded": 192,
+          "oldest": "6.323230"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:14.348427+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 803,
+          "leased": 3,
+          "succeeded": 197,
+          "oldest": "6.420089"
+        }
+      ],
+      "workers": 3
+    },
+    {
+      "at": "2026-12-01T23:48:14.454981+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 796,
+          "leased": 4,
+          "succeeded": 204,
+          "oldest": "6.509361"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:14.558186+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 791,
+          "leased": 4,
+          "succeeded": 209,
+          "oldest": "6.602311"
+        }
+      ],
+      "workers": 3
+    },
+    {
+      "at": "2026-12-01T23:48:14.660858+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 784,
+          "leased": 4,
+          "succeeded": 216,
+          "oldest": "6.690833"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:14.764185+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 779,
+          "leased": 4,
+          "succeeded": 221,
+          "oldest": "6.783671"
+        }
+      ],
+      "workers": 3
+    },
+    {
+      "at": "2026-12-01T23:48:14.874317+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 772,
+          "leased": 4,
+          "succeeded": 228,
+          "oldest": "6.879351"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:14.976867+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 765,
+          "leased": 3,
+          "succeeded": 235,
+          "oldest": "6.969548"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:15.083930+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 760,
+          "leased": 4,
+          "succeeded": 240,
+          "oldest": "7.064306"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:15.187393+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 752,
+          "leased": 3,
+          "succeeded": 248,
+          "oldest": "7.153475"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:15.296924+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 748,
+          "leased": 4,
+          "succeeded": 252,
+          "oldest": "7.253232"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:15.401158+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 740,
+          "leased": 4,
+          "succeeded": 260,
+          "oldest": "7.340712"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:15.508494+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 736,
+          "leased": 4,
+          "succeeded": 264,
+          "oldest": "7.440082"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:15.610803+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 728,
+          "leased": 4,
+          "succeeded": 272,
+          "oldest": "7.526161"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:15.713518+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 724,
+          "leased": 4,
+          "succeeded": 276,
+          "oldest": "7.620783"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:15.816376+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 716,
+          "leased": 4,
+          "succeeded": 284,
+          "oldest": "7.680293"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:15.920091+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 712,
+          "leased": 4,
+          "succeeded": 288,
+          "oldest": "7.765996"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:16.022310+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 704,
+          "leased": 2,
+          "succeeded": 296,
+          "oldest": "7.852490"
+        }
+      ],
+      "workers": 2
+    },
+    {
+      "at": "2026-12-01T23:48:16.127822+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 700,
+          "leased": 4,
+          "succeeded": 300,
+          "oldest": "7.944571"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:16.238432+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 696,
+          "leased": 4,
+          "succeeded": 304,
+          "oldest": "8.044573"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:16.342661+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 692,
+          "leased": 4,
+          "succeeded": 308,
+          "oldest": "8.139431"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:16.446103+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 684,
+          "leased": 4,
+          "succeeded": 316,
+          "oldest": "8.225496"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:16.553350+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 680,
+          "leased": 4,
+          "succeeded": 320,
+          "oldest": "8.322657"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:16.656077+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 672,
+          "leased": 4,
+          "succeeded": 328,
+          "oldest": "8.407683"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:16.758644+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 668,
+          "leased": 4,
+          "succeeded": 332,
+          "oldest": "8.500722"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:16.862207+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 660,
+          "leased": 4,
+          "succeeded": 340,
+          "oldest": "8.585509"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:16.970482+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 656,
+          "leased": 4,
+          "succeeded": 344,
+          "oldest": "8.685307"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:17.074437+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 648,
+          "leased": 4,
+          "succeeded": 352,
+          "oldest": "8.770124"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:17.177546+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 644,
+          "leased": 4,
+          "succeeded": 356,
+          "oldest": "8.864109"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:17.279484+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 636,
+          "leased": 3,
+          "succeeded": 364,
+          "oldest": "8.949661"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:17.384705+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 632,
+          "leased": 4,
+          "succeeded": 368,
+          "oldest": "9.043936"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:17.486914+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 626,
+          "leased": 2,
+          "succeeded": 374,
+          "oldest": "9.129937"
+        }
+      ],
+      "workers": 2
+    },
+    {
+      "at": "2026-12-01T23:48:17.596302+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 620,
+          "leased": 4,
+          "succeeded": 380,
+          "oldest": "9.216341"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:17.699661+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 616,
+          "leased": 4,
+          "succeeded": 384,
+          "oldest": "9.310112"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:17.802872+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 608,
+          "leased": 4,
+          "succeeded": 392,
+          "oldest": "9.392990"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:17.909717+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 604,
+          "leased": 4,
+          "succeeded": 396,
+          "oldest": "9.491247"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:18.019030+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 596,
+          "leased": 4,
+          "succeeded": 404,
+          "oldest": "9.583262"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:18.125206+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 592,
+          "leased": 4,
+          "succeeded": 408,
+          "oldest": "9.680979"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:18.232900+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 584,
+          "leased": 4,
+          "succeeded": 416,
+          "oldest": "9.772350"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:18.337402+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 580,
+          "leased": 4,
+          "succeeded": 420,
+          "oldest": "9.866921"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:18.441708+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 572,
+          "leased": 2,
+          "succeeded": 428,
+          "oldest": "9.956021"
+        }
+      ],
+      "workers": 3
+    },
+    {
+      "at": "2026-12-01T23:48:18.545300+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 568,
+          "leased": 4,
+          "succeeded": 432,
+          "oldest": "10.045424"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:18.654001+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 564,
+          "leased": 4,
+          "succeeded": 436,
+          "oldest": "10.143698"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:18.757060+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 556,
+          "leased": 4,
+          "succeeded": 444,
+          "oldest": "10.229248"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:18.861997+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 552,
+          "leased": 4,
+          "succeeded": 448,
+          "oldest": "10.325296"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:18.965839+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 548,
+          "leased": 4,
+          "succeeded": 452,
+          "oldest": "10.418709"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:19.073273+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 540,
+          "leased": 4,
+          "succeeded": 460,
+          "oldest": "10.507875"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:19.175387+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 536,
+          "leased": 4,
+          "succeeded": 464,
+          "oldest": "10.600713"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:19.281394+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 528,
+          "leased": 4,
+          "succeeded": 472,
+          "oldest": "10.687837"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:19.385666+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 524,
+          "leased": 4,
+          "succeeded": 476,
+          "oldest": "10.783408"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:19.491906+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 516,
+          "leased": 4,
+          "succeeded": 484,
+          "oldest": "10.870963"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:19.594606+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 512,
+          "leased": 4,
+          "succeeded": 488,
+          "oldest": "10.965282"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:19.697985+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 504,
+          "leased": 4,
+          "succeeded": 496,
+          "oldest": "11.050217"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:19.800124+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 500,
+          "leased": 4,
+          "succeeded": 500,
+          "oldest": "11.143552"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:19.904763+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 492,
+          "leased": 4,
+          "succeeded": 508,
+          "oldest": "11.230384"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:20.011947+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 488,
+          "leased": 4,
+          "succeeded": 512,
+          "oldest": "11.329486"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:20.115744+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 484,
+          "leased": 4,
+          "succeeded": 516,
+          "oldest": "11.424645"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:20.219365+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 476,
+          "leased": 4,
+          "succeeded": 524,
+          "oldest": "11.510618"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:20.322688+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 472,
+          "leased": 4,
+          "succeeded": 528,
+          "oldest": "11.605983"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:20.426301+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 464,
+          "leased": 1,
+          "succeeded": 536,
+          "oldest": "11.698867"
+        }
+      ],
+      "workers": 1
+    },
+    {
+      "at": "2026-12-01T23:48:20.531553+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 460,
+          "leased": 4,
+          "succeeded": 540,
+          "oldest": "11.788658"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:20.637351+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 456,
+          "leased": 4,
+          "succeeded": 544,
+          "oldest": "11.884984"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:20.745871+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 448,
+          "leased": 4,
+          "succeeded": 552,
+          "oldest": "11.977804"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:20.852510+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 444,
+          "leased": 4,
+          "succeeded": 556,
+          "oldest": "12.076078"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:20.955449+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 439,
+          "leased": 3,
+          "succeeded": 561,
+          "oldest": "12.170407"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:21.063083+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 432,
+          "leased": 4,
+          "succeeded": 568,
+          "oldest": "12.261219"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:21.165177+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 427,
+          "leased": 4,
+          "succeeded": 573,
+          "oldest": "12.352728"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:21.272578+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 420,
+          "leased": 4,
+          "succeeded": 580,
+          "oldest": "12.439839"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:21.375221+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 412,
+          "leased": 3,
+          "succeeded": 588,
+          "oldest": "12.524587"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:21.483499+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 408,
+          "leased": 4,
+          "succeeded": 592,
+          "oldest": "12.621170"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:21.589298+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 400,
+          "leased": 4,
+          "succeeded": 600,
+          "oldest": "12.707376"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:21.693609+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 396,
+          "leased": 4,
+          "succeeded": 604,
+          "oldest": "12.802930"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:21.796258+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 390,
+          "leased": 3,
+          "succeeded": 610,
+          "oldest": "12.894377"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:21.906837+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 384,
+          "leased": 4,
+          "succeeded": 616,
+          "oldest": "12.989542"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:22.009414+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 376,
+          "leased": 4,
+          "succeeded": 624,
+          "oldest": "13.074574"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:22.114509+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 372,
+          "leased": 4,
+          "succeeded": 628,
+          "oldest": "13.170969"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:22.220375+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 364,
+          "leased": 4,
+          "succeeded": 636,
+          "oldest": "13.259251"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:22.329805+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 360,
+          "leased": 4,
+          "succeeded": 640,
+          "oldest": "13.360056"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:22.435230+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 352,
+          "leased": 0,
+          "succeeded": 648,
+          "oldest": "13.456989"
+        }
+      ],
+      "workers": 0
+    },
+    {
+      "at": "2026-12-01T23:48:22.547889+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 348,
+          "leased": 4,
+          "succeeded": 652,
+          "oldest": "13.552265"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:22.657132+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 344,
+          "leased": 4,
+          "succeeded": 656,
+          "oldest": "13.651616"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:22.761742+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 336,
+          "leased": 4,
+          "succeeded": 664,
+          "oldest": "13.740498"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:22.866835+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 332,
+          "leased": 4,
+          "succeeded": 668,
+          "oldest": "13.837168"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:22.971386+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 324,
+          "leased": 1,
+          "succeeded": 676,
+          "oldest": "13.928738"
+        }
+      ],
+      "workers": 1
+    },
+    {
+      "at": "2026-12-01T23:48:23.074872+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 320,
+          "leased": 4,
+          "succeeded": 680,
+          "oldest": "14.013803"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:23.177519+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 316,
+          "leased": 4,
+          "succeeded": 684,
+          "oldest": "14.105764"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:23.286878+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 308,
+          "leased": 4,
+          "succeeded": 692,
+          "oldest": "14.195465"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:23.392486+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 304,
+          "leased": 4,
+          "succeeded": 696,
+          "oldest": "14.291977"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:23.496902+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 296,
+          "leased": 4,
+          "succeeded": 704,
+          "oldest": "14.378747"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:23.601276+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 292,
+          "leased": 4,
+          "succeeded": 708,
+          "oldest": "14.473284"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:23.709227+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 284,
+          "leased": 4,
+          "succeeded": 716,
+          "oldest": "14.564996"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:23.813898+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 280,
+          "leased": 4,
+          "succeeded": 720,
+          "oldest": "14.661167"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:23.916883+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 275,
+          "leased": 3,
+          "succeeded": 725,
+          "oldest": "14.755302"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:24.030084+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 268,
+          "leased": 4,
+          "succeeded": 732,
+          "oldest": "14.847900"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:24.132299+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 260,
+          "leased": 2,
+          "succeeded": 740,
+          "oldest": "14.936610"
+        }
+      ],
+      "workers": 3
+    },
+    {
+      "at": "2026-12-01T23:48:24.238201+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 256,
+          "leased": 4,
+          "succeeded": 744,
+          "oldest": "15.024590"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:24.342393+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 249,
+          "leased": 3,
+          "succeeded": 751,
+          "oldest": "15.030808"
+        }
+      ],
+      "workers": 3
+    },
+    {
+      "at": "2026-12-01T23:48:24.451624+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 244,
+          "leased": 4,
+          "succeeded": 756,
+          "oldest": "15.093232"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:24.554412+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 237,
+          "leased": 1,
+          "succeeded": 763,
+          "oldest": "15.166103"
+        }
+      ],
+      "workers": 0
+    },
+    {
+      "at": "2026-12-01T23:48:24.657265+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 232,
+          "leased": 4,
+          "succeeded": 768,
+          "oldest": "15.214803"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:24.760422+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 228,
+          "leased": 4,
+          "succeeded": 772,
+          "oldest": "15.298592"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:24.870661+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 220,
+          "leased": 4,
+          "succeeded": 780,
+          "oldest": "15.388291"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:24.974392+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 216,
+          "leased": 4,
+          "succeeded": 784,
+          "oldest": "15.481003"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:25.082563+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 208,
+          "leased": 4,
+          "succeeded": 792,
+          "oldest": "15.571215"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:25.186080+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 203,
+          "leased": 3,
+          "succeeded": 797,
+          "oldest": "15.666012"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:25.291740+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 196,
+          "leased": 4,
+          "succeeded": 804,
+          "oldest": "15.753363"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:25.394132+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 190,
+          "leased": 4,
+          "succeeded": 810,
+          "oldest": "15.842305"
+        }
+      ],
+      "workers": 3
+    },
+    {
+      "at": "2026-12-01T23:48:25.502513+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 184,
+          "leased": 4,
+          "succeeded": 816,
+          "oldest": "15.936295"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:25.608099+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 177,
+          "leased": 1,
+          "succeeded": 823,
+          "oldest": "16.032686"
+        }
+      ],
+      "workers": 2
+    },
+    {
+      "at": "2026-12-01T23:48:25.719266+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 172,
+          "leased": 4,
+          "succeeded": 828,
+          "oldest": "16.125823"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:25.826519+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 168,
+          "leased": 4,
+          "succeeded": 832,
+          "oldest": "16.221258"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:25.934925+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 160,
+          "leased": 4,
+          "succeeded": 840,
+          "oldest": "16.311431"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:26.043370+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 156,
+          "leased": 4,
+          "succeeded": 844,
+          "oldest": "16.408692"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:26.146895+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 148,
+          "leased": 4,
+          "succeeded": 852,
+          "oldest": "16.494324"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:26.254099+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 144,
+          "leased": 4,
+          "succeeded": 856,
+          "oldest": "16.591630"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:26.359632+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 136,
+          "leased": 4,
+          "succeeded": 864,
+          "oldest": "16.677874"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:26.469739+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 132,
+          "leased": 4,
+          "succeeded": 868,
+          "oldest": "16.778595"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:26.573035+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 124,
+          "leased": 2,
+          "succeeded": 876,
+          "oldest": "16.868300"
+        }
+      ],
+      "workers": 3
+    },
+    {
+      "at": "2026-12-01T23:48:26.675944+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 120,
+          "leased": 4,
+          "succeeded": 880,
+          "oldest": "16.957689"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:26.783273+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 116,
+          "leased": 4,
+          "succeeded": 884,
+          "oldest": "17.055553"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:26.887223+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 108,
+          "leased": 4,
+          "succeeded": 892,
+          "oldest": "17.127360"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:26.996077+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 104,
+          "leased": 4,
+          "succeeded": 896,
+          "oldest": "17.221691"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:27.106241+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 96,
+          "leased": 4,
+          "succeeded": 904,
+          "oldest": "17.315640"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:27.209002+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 92,
+          "leased": 4,
+          "succeeded": 908,
+          "oldest": "17.409296"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:27.312948+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 84,
+          "leased": 4,
+          "succeeded": 916,
+          "oldest": "17.495601"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:27.415354+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 80,
+          "leased": 4,
+          "succeeded": 920,
+          "oldest": "17.589334"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:27.522412+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 72,
+          "leased": 4,
+          "succeeded": 928,
+          "oldest": "17.678153"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:27.624945+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 68,
+          "leased": 4,
+          "succeeded": 932,
+          "oldest": "17.771786"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:27.729659+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 61,
+          "leased": 1,
+          "succeeded": 939,
+          "oldest": "17.867612"
+        }
+      ],
+      "workers": 2
+    },
+    {
+      "at": "2026-12-01T23:48:27.841180+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 56,
+          "leased": 4,
+          "succeeded": 944,
+          "oldest": "17.961265"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:27.947752+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 52,
+          "leased": 4,
+          "succeeded": 948,
+          "oldest": "18.057147"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:28.053455+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 44,
+          "leased": 4,
+          "succeeded": 956,
+          "oldest": "18.133329"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:28.157411+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 40,
+          "leased": 4,
+          "succeeded": 960,
+          "oldest": "18.216255"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:28.261318+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 32,
+          "leased": 4,
+          "succeeded": 968,
+          "oldest": "18.273494"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:28.367224+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 28,
+          "leased": 4,
+          "succeeded": 972,
+          "oldest": "18.368135"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:28.470302+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 22,
+          "leased": 3,
+          "succeeded": 978,
+          "oldest": "18.460688"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:28.576049+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 16,
+          "leased": 4,
+          "succeeded": 984,
+          "oldest": "18.550572"
+        }
+      ],
+      "workers": 4
+    },
+    {
+      "at": "2026-12-01T23:48:28.683448+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 12,
+          "leased": 4,
+          "succeeded": 988,
+          "oldest": "18.649133"
+        }
+      ],
+      "workers": 3
+    },
+    {
+      "at": "2026-12-01T23:48:28.787208+00:00",
+      "tenants": [
+        {
+          "name": "alpha",
+          "outstanding": 4,
+          "leased": 4,
+          "succeeded": 996,
+          "oldest": "0"
+        }
+      ],
+      "workers": 4
+    }
+  ],
+  "receiver_delay_s": 0.06
+}
